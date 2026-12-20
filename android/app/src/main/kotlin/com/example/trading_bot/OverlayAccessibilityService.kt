@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -32,7 +33,12 @@ class OverlayAccessibilityService : AccessibilityService() {
 
         fun setMonitoring(value: Boolean) {
             monitoring = value
-            if (!value) instance?.pendingDraft = null
+            if (!value) {
+                instance?.pendingDraft = null
+                instance?.selectedPosition = null
+                instance?.clickedPositionSymbol = null
+                instance?.clickedPositionSide = null
+            }
             instance?.render()
         }
 
@@ -48,6 +54,10 @@ class OverlayAccessibilityService : AccessibilityService() {
     private var brokerSymbol = ""
     private var pendingDraft: DraftPlan? = null
     private var pendingBrokerSymbol = ""
+    private var clickedPositionSymbol: String? = null
+    private var clickedPositionSide: String? = null
+    private var positionRequestAt = 0L
+    private var selectedPosition: PositionTpEstimate? = null
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: LinearLayout? = null
     private var titleView: TextView? = null
@@ -60,6 +70,8 @@ class OverlayAccessibilityService : AccessibilityService() {
     private val symbolPattern = Regex(
         "(?i)((?:BTCUSD|XAUUSD)[A-Z0-9._-]*)\\s*[▾▼]?\\s*(M1|M5|M15|M30|H1|H4|D1|W1|MN1)"
     )
+    private val positionSymbolPattern = Regex("(?i)\\b(?:BTCUSD|XAUUSD)[A-Z0-9._-]*\\b")
+    private val positionSidePattern = Regex("(?i)\\b(buy|sell)\\b")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -72,6 +84,10 @@ class OverlayAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName?.toString() == packageName) return
         if (pendingDraft != null) fillDraftIfReady()
+        if (monitoring && event?.packageName?.toString() == "net.metaquotes.metatrader5") {
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) rememberPositionTap(event)
+            if (clickedPositionSymbol != null) inspectSelectedPosition()
+        }
         inspectWindow()
     }
 
@@ -81,8 +97,75 @@ class OverlayAccessibilityService : AccessibilityService() {
             findChartSymbol(root, 0) ?: "" else ""
         chartSymbol = brokerSymbol.take(6).uppercase()
         chartVisible = chartSymbol.isNotEmpty()
+        if (chartVisible || root?.packageName?.toString() != "net.metaquotes.metatrader5") {
+            selectedPosition = null
+            clickedPositionSymbol = null
+        }
         render()
     }
+
+    private fun rememberPositionTap(event: AccessibilityEvent) {
+        var node = event.source
+        val eventText = event.text.mapNotNull { it?.toString() }
+        repeat(5) {
+            val text = (eventText + (node?.let { collectTexts(it) } ?: emptyList()))
+                .joinToString(" ")
+            val symbols = positionSymbolPattern.findAll(text)
+                .map { it.value.uppercase() }.toSet()
+            val sides = positionSidePattern.findAll(text)
+                .map { it.value.uppercase() }.toSet()
+            if (symbols.size == 1 && sides.size == 1) {
+                clickedPositionSymbol = symbols.single()
+                clickedPositionSide = sides.single()
+                positionRequestAt = System.currentTimeMillis()
+                val requestAt = positionRequestAt
+                selectedPosition = null
+                handler.postDelayed({ inspectSelectedPosition() }, 350)
+                handler.postDelayed({
+                    if (clickedPositionSymbol != null && positionRequestAt == requestAt) {
+                        clickedPositionSymbol = null
+                        clickedPositionSide = null
+                        toast("Detail posisi MT5 belum terbaca; buka baris posisi di tab Trade.")
+                    }
+                }, 5_000)
+                return
+            }
+            node = node?.parent
+        }
+    }
+
+    private fun inspectSelectedPosition() {
+        val symbol = clickedPositionSymbol ?: return
+        val side = clickedPositionSide ?: return
+        val root = rootInActiveWindow ?: return
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return
+        val candidates = mutableListOf<Pair<Int, PositionTpEstimate>>()
+        for (node in collectNodes(root)) {
+            if (!positionSymbolPattern.containsMatchIn(label(node))) continue
+            var parent: AccessibilityNodeInfo? = node
+            repeat(5) {
+                if (parent == null) return@repeat
+                val texts = collectTexts(parent!!)
+                val estimate = PositionTpEstimator.parse(texts, symbol)
+                if (estimate?.side == side) candidates.add(texts.size to estimate)
+                parent = parent?.parent
+            }
+        }
+        val best = candidates.minByOrNull { it.first }?.second ?: return
+        selectedPosition = best
+        clickedPositionSymbol = null
+        clickedPositionSide = null
+        render()
+        handler.postDelayed({
+            if (selectedPosition === best) {
+                selectedPosition = null
+                render()
+            }
+        }, 20_000)
+    }
+
+    private fun collectTexts(root: AccessibilityNodeInfo): List<String> =
+        collectNodes(root).mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty) }
 
     private fun findChartSymbol(node: AccessibilityNodeInfo?, depth: Int): String? {
         if (node == null || depth > 25) return null
@@ -217,7 +300,7 @@ class OverlayAccessibilityService : AccessibilityService() {
 
     private fun render() {
         val manager = windowManager ?: return
-        if (!monitoring || !chartVisible) {
+        if (!monitoring || (!chartVisible && selectedPosition == null)) {
             overlay?.let { manager.removeView(it) }
             overlay = null
             titleView = null
@@ -241,7 +324,10 @@ class OverlayAccessibilityService : AccessibilityService() {
                         MotionEvent.ACTION_UP -> {
                             val dx = event.rawX - touchStartX
                             val dy = event.rawY - touchStartY
-                            if (abs(dx) > dp(45) && abs(dx) > abs(dy)) {
+                            if (selectedPosition != null) {
+                                selectedPosition = null
+                                render()
+                            } else if (abs(dx) > dp(45) && abs(dx) > abs(dy)) {
                                 changePage(if (dx < 0) 1 else -1)
                             } else if (abs(dx) < dp(12) && abs(dy) < dp(12) && page <= 1) {
                                 beginDraft()
@@ -288,21 +374,28 @@ class OverlayAccessibilityService : AccessibilityService() {
             hintView = hint
         }
         val current = signals[chartSymbol]
+        val position = selectedPosition
         val titles = arrayOf("Prediction", "Rencana Entry", "Berita", "Saran tersembunyi")
-        val content = when (page) {
+        val content = if (position != null) {
+            val price = { value: Double -> String.format(Locale.US, "%.2f", value) }
+            "${position.side} · Entry ${price(position.entry)} · Sekarang ${price(position.current)}" +
+                "\nSL ${price(position.sl)} · TP ${price(position.tp)}" +
+                "\nEstimasi dasar TP sebelum SL: ${position.tpFirstPercent}%" +
+                "\nModel jarak tanpa tren/waktu; bukan peluang terkalibrasi."
+        } else when (page) {
             0 -> current?.prediction ?: "$chartSymbol · memuat prediksi..."
             1 -> current?.entry ?: "$chartSymbol · memuat area entry..."
             2 -> current?.news ?: "Memuat berita..."
             else -> ""
         }
-        titleView?.text = titles[page]
+        titleView?.text = if (position != null) "Posisi ${position.symbol}" else titles[page]
         bodyView?.text = content
-        bodyView?.visibility = if (page == 3) View.GONE else View.VISIBLE
-        hintView?.text = if (page == 3) "Geser untuk tampil" else if (page <= 1)
+        bodyView?.visibility = if (position == null && page == 3) View.GONE else View.VISIBLE
+        hintView?.text = if (position != null) "Ketuk untuk tutup · periksa di MT5" else if (page == 3) "Geser untuk tampil" else if (page <= 1)
             "${page + 1}/3 · ketuk untuk draft MT5 · geser" else "${page + 1}/3 · geser kiri/kanan"
         overlay?.let { view ->
             val params = view.layoutParams as WindowManager.LayoutParams
-            val width = if (page == 3) dp(170) else cardWidth()
+            val width = if (position == null && page == 3) dp(170) else cardWidth()
             if (params.width != width) {
                 params.width = width
                 manager.updateViewLayout(view, params)
@@ -328,6 +421,7 @@ class OverlayAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         chartVisible = false
         pendingDraft = null
+        selectedPosition = null
         render()
         instance = null
         super.onDestroy()

@@ -12,6 +12,8 @@ Ketuk panel **Prediction** atau **Rencana Entry** saat sinyal BUY/SELL aktif unt
 
 Kedua panel menampilkan **Skor setup 0–100** untuk sinyal aktif. Skor merangkum MTF, spread, regime, berita, dan RR; skor ini **bukan probabilitas TP**. Saat TUNGGU, skor ditampilkan sebagai “—”. Hasil historis broker masih terlalu sedikit untuk mengkalibrasi peluang profit yang dapat dipercaya.
 
+Di tab **Trade** MT5 Android, ketuk baris posisi BTCUSD/XAUUSD yang sudah terbuka untuk melihat detailnya. Bila entry, harga sekarang, SL, dan TP terbaca jelas oleh layanan aksesibilitas, overlay menampilkan **estimasi dasar TP sebelum SL** selama 20 detik. Angka memakai model gerak acak tanpa tren atau batas waktu, dihitung dari jarak harga saat ini ke SL dan TP. Ini bukan probabilitas empiris atau prediksi yang terkalibrasi untuk broker. Jika detail posisi tidak terbaca atau SL/TP tidak lengkap, aplikasi tidak menampilkan angka. Fitur ini belum diuji pada MT5 di perangkat nyata; jangan gunakan angkanya sebagai satu-satunya dasar keputusan posisi.
+
 Bagian di bawah adalah dokumentasi jalur replay/paper dan backend lama; langkah desktop feed untuk overlay sudah tidak berlaku.
 
 Flutter application for Android and iPhone. Replay and paper trades run on the phone. The Android MT5 advice overlay uses a public HTTPS feed. **The app does not place MetaTrader orders.**
