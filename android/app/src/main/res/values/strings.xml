@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Show Trading Bot signals over a BTCUSD chart in MetaTrader 5. This service reads the current app and chart label to decide when to show the panel.</string>
+</resources>

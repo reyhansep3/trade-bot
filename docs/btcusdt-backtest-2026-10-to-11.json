@@ -1,0 +1,79 @@
+{
+  "source": "backend/data/btcusdt_2026-10_to_11_1m.csv",
+  "symbol": "BTCUSD",
+  "method": "chronological 70% train / 30% out-of-sample",
+  "period_start": 1790812800,
+  "period_end": 1796083140,
+  "results": {
+    "1m": {
+      "net_pnl": 0,
+      "win_rate": 0,
+      "max_drawdown": 0.0,
+      "profit_factor": null,
+      "trade_count": 0,
+      "train_bars": 61487,
+      "out_of_sample_bars": 26353,
+      "signal_bars": 0,
+      "max_probability": 0.155,
+      "fee_rate_per_side": 0.001,
+      "spread_rate": 0.0002,
+      "slippage_rate_per_side": 0.0001
+    },
+    "15m": {
+      "net_pnl": 0,
+      "win_rate": 0,
+      "max_drawdown": 0.0,
+      "profit_factor": null,
+      "trade_count": 0,
+      "train_bars": 4099,
+      "out_of_sample_bars": 1757,
+      "signal_bars": 0,
+      "max_probability": 0.4789,
+      "fee_rate_per_side": 0.001,
+      "spread_rate": 0.0002,
+      "slippage_rate_per_side": 0.0001
+    },
+    "1h": {
+      "net_pnl": 0,
+      "win_rate": 0,
+      "max_drawdown": 0.0,
+      "profit_factor": null,
+      "trade_count": 0,
+      "train_bars": 1024,
+      "out_of_sample_bars": 440,
+      "signal_bars": 0,
+      "max_probability": 0.54,
+      "fee_rate_per_side": 0.001,
+      "spread_rate": 0.0002,
+      "slippage_rate_per_side": 0.0001
+    },
+    "4h": {
+      "net_pnl": 0,
+      "win_rate": 0,
+      "max_drawdown": 0.0,
+      "profit_factor": null,
+      "trade_count": 0,
+      "train_bars": 256,
+      "out_of_sample_bars": 110,
+      "signal_bars": 0,
+      "max_probability": 0.7799,
+      "fee_rate_per_side": 0.001,
+      "spread_rate": 0.0002,
+      "slippage_rate_per_side": 0.0001
+    },
+    "combined": {
+      "net_pnl": 0,
+      "win_rate": 0,
+      "max_drawdown": 0.0,
+      "profit_factor": null,
+      "trade_count": 0,
+      "train_bars": 61487,
+      "out_of_sample_bars": 26353,
+      "signal_bars": 0,
+      "max_probability": 0.1611,
+      "fee_rate_per_side": 0.001,
+      "spread_rate": 0.0002,
+      "slippage_rate_per_side": 0.0001
+    }
+  }
+}

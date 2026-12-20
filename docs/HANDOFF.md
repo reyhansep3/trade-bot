@@ -1,0 +1,24 @@
+# Catatan lanjutan — 20 Desember 2026
+
+Baca [`../NOTES.md`](../NOTES.md) untuk fitur, file yang berubah, konfigurasi, hasil tes, backtest proxy, dan batasan validasi terbaru. Baca [`../README.md`](../README.md) untuk cara memakai APK.
+
+## Kondisi terakhir
+
+- APK Android terbaru: `build/app/outputs/flutter-apk/app-release.apk`. Logo dari pengguna sudah menjadi launcher icon Android/iOS dan tampil di header aplikasi.
+- Home Android langsung memilih MT5 Overlay dan menampilkan tombol **Mulai** besar. Mode paper/replay tetap tersedia. Tampilan terbaru diperiksa di emulator; pratinjau ada di `docs/android-home.png`.
+- Overlay MT5 memiliki halaman sama lebar **Prediction**, **Rencana Entry**, dan **Berita**. Geser kiri/kanan untuk berpindah; halaman keempat **Saran tersembunyi** mengecilkan panel dan bisa digeser kembali. Panel hanya muncul di chart MT5 BTCUSD/XAUUSD yang dikenali.
+- Rencana Entry menampilkan area entry, SL, TP, dan RR, termasuk ketika pasar volatil. Saat status TUNGGU/HOLD, level tersebut hanya skenario. Berita memengaruhi filter dan buffer level; blackout event USD menahan entry.
+- `flutter analyze`, `flutter test`, backtest proxy overlay, tujuh tes backend Python, dan `flutter build apk --release` lulus. Android debug build juga lulus setelah perubahan overlay. Build iOS tanpa codesign lulus pada tahap sebelumnya.
+- Overlay terbaru belum diuji secara visual di atas MT5 nyata karena tidak ada HP/MT5 yang terhubung. Belum ada hasil paper/demo prospektif atau bukti strategi menguntungkan. Harga feed publik dapat berbeda dari broker.
+
+## Cara mencoba
+
+Pasang APK, buka Trading Bot, pilih `mt5_overlay`, tekan **Mulai**, aktifkan aksesibilitas Trading Bot jika diminta, lalu buka chart BTCUSDm atau XAUUSDm di MT5. Geser panel untuk membaca ketiga halaman atau menyembunyikannya. Aplikasi memberi saran saja dan tidak mengirim order ke MT5.
+
+## Progres 20 Desember 2026
+
+- Menjelaskan kepada pengguna: **Prediction** menilai arah, keselarasan MTF, regime, dan kelayakan setup; **Rencana Entry** menampilkan area entry, SL, TP, dan RR. Jika Prediction menunjukkan TUNGGU, level di Rencana Entry hanya skenario, bukan sinyal aktif.
+- Ketukan pada kotak **Prediction** atau **Rencana Entry** kini mencoba membuka **New order** MT5 dan mengisi draft Buy/Sell Limit dengan entry, SL, dan TP dari sinyal aktif. Fitur ini hanya berjalan bila sinyal berumur paling lama 45 detik, simbol broker dan jenis order pada formulir cocok, serta kolom dapat dikenali lewat AccessibilityService. Volume/lot tidak diisi; pengguna wajib memeriksa semua nilai dan menekan **Place** sendiri. Jika formulir atau kolom tidak dikenali, pengisian berhenti dan menampilkan pesan untuk pemeriksaan manual.
+- Kedua kotak kini menampilkan Skor setup 0–100 untuk sinyal aktif dan “—” saat TUNGGU. Skor berasal dari MTF, spread, regime, berita, dan RR; ini indikator kualitas setup, bukan probabilitas TP terkalibrasi. `flutter analyze`, seluruh `flutter test`, dan APK release lulus setelah perubahan ini.
+- Dokumentasi resmi MT5 Android menjelaskan pengisian order dan SL/TP di dalam MT5, tetapi belum ditemukan antarmuka resmi untuk aplikasi lain mengisi formulir tersebut. Referensi: https://www.metatrader5.com/en/mobile-trading/android/help/trade/pending_place dan https://www.metatrader5.com/en/mobile-trading/android/help/chart . Opsi teknis yang perlu diuji ialah otomasi layar melalui AccessibilityService yang sudah dipakai overlay. Jangan mengirim order otomatis; tombol akhir harus tetap ditekan pengguna.
+- `adb devices -l` pada 20 Desember tidak menunjukkan perangkat terhubung. Build debug setelah fitur draft lulus, tetapi pengisian belum teruji pada MT5 nyata. Langkah berikutnya: uji di HP Android dengan MT5 login ke **akun demo** lewat USB, petakan elemen formulir bila belum terdeteksi, dan pastikan simbol/harga broker cocok. Sebelum order dikirim, MT5 memakai formulir order baru; **Modify** berlaku untuk posisi atau pending order yang sudah ada.

@@ -1,0 +1,25 @@
+# Progress
+
+- [x] Created Flutter app with Android and iOS phone runners; existing desktop runners remain available.
+- [x] Added phone connection screen for private-network backend address and access token.
+- [x] Added responsive dashboard, candle chart, local model explanation, controls, risk settings, positions, metrics, and trade history.
+- [x] Added deterministic BTCUSD/XAUUSD replay and public BTCUSDT paper-live mode.
+- [x] Added local model, paper broker, SL/TP, fees, spread, slippage, risk sizing, daily loss limit, and kill switch.
+- [x] Added SQLite paper state, settings, and trade persistence.
+- [x] Added CSV backtest and Binance historical download commands.
+- [x] Added guarded MT5 demo adapter and manual demo close path.
+- [x] Added token authentication and browser-origin rejection for LAN API.
+- [x] `flutter analyze`, phone widget tests, and Python unit tests pass.
+- [x] Android debug APK built at `build/app/outputs/flutter-apk/app-debug.apk`.
+- [x] Unsigned iOS device app built at `build/ios/iphoneos/Runner.app`.
+- [x] Full XAUUSD synthetic replay through the HTTP API produced completed paper trades; CSV backtest command ran on synthetic data.
+- [x] Installed and opened the APK on a Pixel 8 Android emulator; paired it with an authenticated backend at `10.0.2.2`, started replay from the app, and observed candles and model output. Screenshot: `docs/android-replay.png`.
+- [x] Tested the debug app on a connected Samsung SM S721B: USB-forwarded replay completed 1,400 candles and 10 paper trades, with chart and model visible on the phone.
+- [x] Tested phone-to-computer Wi-Fi connection without USB port forwarding; the phone reached the authenticated backend and started BTCUSD replay from the app.
+- [ ] Physical iPhone installation has not been tested.
+- [ ] iOS device installation needs the user's signing team and device; iOS simulator build currently hits the Flutter/Xcode 27 multi-architecture `lipo` issue.
+- [ ] MT5 order path requires Windows, an installed MT5 terminal and Python package, and a demo account; it cannot be verified on this Mac.
+- [x] Downloaded and checked 87,840 closed BTCUSDT minute candles for October–November 2026; saved an out-of-sample report in `docs/btcusdt-backtest-2026-10-to-11.json`.
+- [x] Fixed Python HTTPS certificate lookup on this Mac, verified `paper_live` receives Binance candles, and corrected backtest timeframe handling and next-bar entries.
+- [x] The October–November BTCUSDT backtest produced zero qualifying signals and zero trades in all four individual timeframes and the app's combined signal; this model has no demonstrated trading edge.
+- [ ] XAUUSD broker history is still needed for a real-data backtest.
