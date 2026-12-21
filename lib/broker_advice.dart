@@ -2,6 +2,42 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'mobile_engine.dart';
+import 'public_feed.dart';
+
+class BrokerAnalysisSnapshot {
+  BrokerAnalysisSnapshot.fromJson(Map<String, dynamic> data)
+    : symbol = data['symbol'] as String,
+      digits = (data['digits'] as num).toInt(),
+      quote = PublicQuote(
+        data['symbol'] as String,
+        (data['bid'] as num).toDouble(),
+        (data['ask'] as num).toDouble(),
+        (data['tick_time'] as num).toInt(),
+        true,
+        digits: (data['digits'] as num).toInt(),
+      ),
+      frames = (data['frames'] as Map).map(
+        (key, value) => MapEntry(
+          key as String,
+          (value as List).map((item) {
+            final row = item as Map;
+            return Candle(
+              (row['time'] as num).toInt(),
+              (row['open'] as num).toDouble(),
+              (row['high'] as num).toDouble(),
+              (row['low'] as num).toDouble(),
+              (row['close'] as num).toDouble(),
+              (row['volume'] as num).toDouble(),
+            );
+          }).toList(),
+        ),
+      );
+
+  final String symbol;
+  final int digits;
+  final PublicQuote quote;
+  final Map<String, List<Candle>> frames;
+}
 
 class BrokerSnapshot {
   BrokerSnapshot.fromJson(Map<String, dynamic> json)
@@ -122,6 +158,31 @@ class BrokerFeed {
         );
       }
       return BrokerSnapshot.fromJson(data);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<BrokerAnalysisSnapshot> analysis(String symbol) async {
+    final uri = _endpoint('/analysis?symbol=$symbol');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client
+          .getUrl(uri)
+          .timeout(const Duration(seconds: 7));
+      request.headers.set('X-Bot-Token', token);
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      final data =
+          jsonDecode(await utf8.decoder.bind(response).join())
+              as Map<String, dynamic>;
+      if (response.statusCode != 200) {
+        throw StateError(
+          '${data['error'] ?? 'Feed HTTP ${response.statusCode}'}',
+        );
+      }
+      return BrokerAnalysisSnapshot.fromJson(data);
     } finally {
       client.close(force: true);
     }

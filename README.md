@@ -2,21 +2,33 @@
 
 ## Android overlay saat ini
 
-APK terbaru: `build/app/outputs/flutter-apk/app-release.apk`. Pasang pada Android, buka Trading Bot, pilih `mt5_overlay`, lalu tekan **Mulai**. Aktifkan layanan aksesibilitas Trading Bot jika diminta, kembali ke aplikasi, dan tekan **Mulai** lagi. Buka chart BTCUSDm atau XAUUSDm di MT5. Panel overlay mempunyai tiga halaman berukuran sama: **Prediction**, **Rencana Entry**, dan **Berita**. Geser panel ke kiri atau kanan untuk berpindah halaman; halaman keempat mengecilkan panel menjadi **Saran tersembunyi**. Geser lagi untuk menampilkannya. Pilihan halaman tersimpan di perangkat.
+APK terbaru: `build/app/outputs/flutter-apk/app-release.apk`. Pasang pada Android, buka Trading Bot, pilih `mt5_overlay`, lalu tekan **Mulai** tanpa alamat atau token feed. Aktifkan layanan aksesibilitas Trading Bot jika diminta, kembali ke aplikasi, dan tekan **Mulai** lagi. Buka chart BTCUSDm atau XAUUSDm di MT5. Panel overlay mempunyai tiga halaman berukuran sama: **Prediction**, **Rencana Entry**, dan **Berita**. Geser panel ke kiri atau kanan untuk berpindah halaman; halaman keempat mengecilkan panel menjadi **Saran tersembunyi**. Geser lagi untuk menampilkannya. Pilihan halaman tersimpan di perangkat.
 
 Di Android, layar awal langsung memilih **MT5 Overlay** dan menampilkan tombol **Mulai** berukuran besar. **Paper Live** dan **Replay** tetap dapat dipilih dari kartu mode. Grafik dan statistik paper baru ditampilkan untuk dua mode tersebut. Pratinjau layar awal: [`docs/android-home.png`](docs/android-home.png).
 
-Overlay ini membaca harga dan candle publik via HTTPS tanpa login MT5, desktop, atau backend lokal. Ia hanya memberi saran; tidak membuka atau mengelola posisi. Rencana Entry menunjukkan area entry, SL, TP, dan rasio risiko/hasil. Saat volatilitas tinggi, jarak entry dan SL/TP diperlebar. Berita dan event USD ikut memengaruhi filter serta jarak level; berita yang berlawanan atau blackout dapat membuat status **TUNGGU**. Level yang tampil saat TUNGGU hanya skenario, bukan sinyal aktif. Panel memakai candle tertutup M15/M30/H1/H4. Periksa harga dan spread broker sebelum menggunakan level. Lihat `NOTES.md` untuk parameter, hasil backtest proxy, dan batasan validasi.
+Overlay memakai harga dan histori publik tanpa akses ke akun MT5. Ia hanya memberi saran; tidak membuka atau mengelola posisi. Rencana Entry menunjukkan area entry, SL, TP, dan rasio risiko/hasil dari harga publik. Angka Bid/Ask diberi label **Publik** karena bisa berbeda dari chart MT5. Berita dan event USD ikut memengaruhi filter; saat blackout, Prediction berstatus **PANTAU** dan Rencana Entry tetap menampilkan kandidat level. Panel memakai candle tertutup **M15, M30, H1, H4** dan tidak membaca M5. Candle berjalan empat timeframe dihitung dari pembaruan Bid publik sejak pemantauan dimulai; histori tertutup tidak diubah.
 
-Ketuk panel **Prediction** atau **Rencana Entry** saat sinyal BUY/SELL aktif untuk mencoba membuka **New order** MT5 dan mengisi draft pending Limit dengan entry, SL, dan TP. Jika MT5 tidak menampilkan kolom yang dapat dikenali, buka formulir secara manual; percobaan akan berhenti setelah 20 detik. Periksa simbol, jenis order, harga, SL/TP, dan lot di MT5 sebelum menekan **Place** sendiri. Fitur pengisian draft belum diuji pada MT5 di perangkat nyata.
+Strategi overlay menilai arah M15/M30/H1/H4 dan menunggu konfirmasi pullback pada candle M15 yang sudah tertutup dan belum kedaluwarsa. Untuk BUY, candle M15 harus menyentuh area entry lalu ditutup naik; untuk SELL, kebalikannya. Filter spread, berita, regime, dan SL/TP berbasis ATR tetap berlaku. Sebelum konfirmasi, level entry/SL/TP hanya rencana dan tidak dapat dipakai untuk mengisi draft order dari overlay.
+
+Di panel overlay, ketuk baris **Mode: Reguler** untuk beralih ke **Scalping**, atau ketuk lagi untuk kembali. Reguler menilai empat timeframe; Scalping memprioritaskan M15/M30 dan memakai target lebih dekat. Kedua mode tidak membaca M5. Halaman **Rencana Entry** menampilkan kandidat arah, area, entry, SL, TP, dan RR selama data valid, termasuk ketika Prediction belum memvalidasi sinyal. Halaman Prediction tetap menjelaskan alasan validasi belum terpenuhi. Pergantian mode biasanya muncul pada pembaruan berikutnya dalam beberapa detik.
+
+Fallback scalping M5 dari versi sebelumnya dinonaktifkan pada overlay karena permintaan analisis tanpa M5. [Backtest proxy sebelumnya](docs/SCALPING_BACKTEST.md) juga menunjukkan hasil negatif setelah biaya simulasi.
+
+Backtest proxy mode Scalping M15/M30 yang baru juga negatif: 144 trade, return simulasi −24,85% setelah biaya. Mode ini diberi label riset dan belum tervalidasi untuk entry uang nyata.
+
+Backtest aturan empat timeframe tanpa M5 pada proxy BTCUSDT menghasilkan 61 setup dan 5 trade pada bagian evaluasi, dengan return simulasi +1,13%. Sampelnya terlalu kecil untuk menyimpulkan keunggulan strategi, dan belum memakai harga broker MT5.
+
+Pembacaan Bid/Ask langsung dari layar MT5 HP belum terpasang. Akibatnya angka dan level dari data publik belum tersinkron persis dengan broker. Overlay tidak menawarkan pengisian draft MT5 untuk rencana dari feed publik.
+
+Ketuk panel **Prediction** atau **Rencana Entry** tidak mengisi draft MT5 selama sumbernya publik. Periksa harga, spread, simbol, serta level di MT5 sendiri sebelum membuat keputusan entry.
 
 Kedua panel menampilkan **Skor setup 0–100** untuk sinyal aktif. Skor merangkum MTF, spread, regime, berita, dan RR; skor ini **bukan probabilitas TP**. Saat TUNGGU, skor ditampilkan sebagai “—”. Hasil historis broker masih terlalu sedikit untuk mengkalibrasi peluang profit yang dapat dipercaya.
 
 Di tab **Trade** MT5 Android, ketuk baris posisi BTCUSD/XAUUSD yang sudah terbuka untuk melihat detailnya. Bila entry, harga sekarang, SL, dan TP terbaca jelas oleh layanan aksesibilitas, overlay menampilkan **estimasi dasar TP sebelum SL** selama 20 detik. Angka memakai model gerak acak tanpa tren atau batas waktu, dihitung dari jarak harga saat ini ke SL dan TP. Ini bukan probabilitas empiris atau prediksi yang terkalibrasi untuk broker. Jika detail posisi tidak terbaca atau SL/TP tidak lengkap, aplikasi tidak menampilkan angka. Fitur ini belum diuji pada MT5 di perangkat nyata; jangan gunakan angkanya sebagai satu-satunya dasar keputusan posisi.
 
-Bagian di bawah adalah dokumentasi jalur replay/paper dan backend lama; langkah desktop feed untuk overlay sudah tidak berlaku.
+Bagian di bawah adalah dokumentasi jalur replay/paper dan backend lama.
 
-Flutter application for Android and iPhone. Replay and paper trades run on the phone. The Android MT5 advice overlay uses a public HTTPS feed. **The app does not place MetaTrader orders.**
+Flutter application for Android and iPhone. Replay and paper trades run on the phone. The Android MT5 advice overlay uses a public read-only feed. **The app does not place MetaTrader orders.**
 
 ## Run
 
@@ -29,17 +41,11 @@ Or copy [the release APK](build/app/outputs/flutter-apk/app-release.apk) to the 
 - `replay` for offline simulated BTCUSD or XAUUSD candles.
 - `paper_live` for public BTCUSDT spot candles fetched directly over HTTPS by the phone. This mode is available for BTCUSD only; broker BTCUSD prices may differ.
 
-Tap **Mulai**. The chart, local model signal, paper balance, risk controls, and trade history update in the app. No computer backend is needed. `paper_live` saves account state, open positions, and a CSV journal in the app's private documents directory. The app must remain active to monitor paper stops; after restart, starting `paper_live` syncs the available missed candles. `replay` remains a fresh synthetic session.
+Tap **Mulai**. The chart, local model signal, paper balance, risk controls, and trade history update in the app. No computer backend is needed for the current modes. `paper_live` saves account state, open positions, and a CSV journal in the app's private documents directory. The app must remain active to monitor paper stops; after restart, starting `paper_live` syncs the available missed candles. `replay` remains a fresh synthetic session.
 
-## Arsip: alur feed desktop lama
+## Arsip: model feed desktop lama
 
-1. On a **Windows desktop/VPS with a logged-in MT5 terminal**, install `backend/requirements-market-feed.txt` into its Python environment and run `backend/market_feed.py`. Set `TRADING_BOT_TOKEN` to a random secret of at least 24 characters and `TRADING_BOT_HOST` to the computer's LAN address. The default port is `8766`. Allow that port only on a trusted private network. Example in PowerShell: `python -m pip install -r backend/requirements-market-feed.txt`; `$env:TRADING_BOT_TOKEN = '<random-secret>'; $env:TRADING_BOT_HOST = '<LAN-IP>'; python backend/market_feed.py`.
-2. On Android, choose `mt5_overlay`, enter `http://<LAN-IP>:8766` and the same token, then tap **Mulai**.
-3. In Android Accessibility settings, enable **Trading Bot** under **Installed apps**. Return to Trading Bot and tap **Mulai** again.
-4. Open a BTCUSD or XAUUSD chart in MT5 Android. The lower-right panel shows HOLD, a feed error, or broker Ask (BUY) or Bid (SELL) entry with ATR-based SL/TP when a setup passes its gates.
-5. Return to Trading Bot and tap **Berhenti** to stop the monitor.
-
-This mode uses a persistent Android foreground notification. The desktop feed checks broker ticks every 250 ms and streams changed Bid/Ask values to the phone; the overlay shows those prices as they arrive. A scikit-learn model updates its BUY/SELL score on each completed M5 candle, using separate training, calibration, and test periods. The phone checks trend, spread, and quote freshness before showing a setup. Entry/SL/TP stay fixed for up to five minutes, then expire. The current spread approximates historical spread; historical spread, commission, and slippage are unknown. The score and profit are **not proven** for your broker. No entry/SL/TP is shown for HOLD or stale data. The overlay never places an MT5 order. The feed URL and token are held only for the current app session. Android may stop the foreground service; this overlay is unavailable on iPhone.
+The old desktop `/market` and `/analysis` endpoints remain in the repository for legacy research. The current overlay calls neither endpoint.
 
 ## MetaTrader 5
 

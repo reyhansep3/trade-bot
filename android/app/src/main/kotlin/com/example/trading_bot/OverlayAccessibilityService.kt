@@ -23,17 +23,23 @@ import kotlin.math.min
 class OverlayAccessibilityService : AccessibilityService() {
     data class DraftPlan(val side: String, val type: String, val entry: String,
                          val sl: String, val tp: String, val createdAt: Long)
-    private data class Panels(val prediction: String, val entry: String, val news: String,
+    private data class Panels(val brokerSymbol: String, val source: String, val digits: Int,
+                              val prediction: String, val entry: String, val news: String,
                               val draft: DraftPlan?)
+    private data class LiveQuote(val brokerSymbol: String, val source: String, val bid: Double,
+                                 val ask: Double, val tickTime: Long)
 
     companion object {
         private var instance: OverlayAccessibilityService? = null
         private var monitoring = false
         private val signals = mutableMapOf<String, Panels>()
+        private val quotes = mutableMapOf<String, LiveQuote>()
 
         fun setMonitoring(value: Boolean) {
             monitoring = value
             if (!value) {
+                quotes.clear()
+                signals.clear()
                 instance?.pendingDraft = null
                 instance?.selectedPosition = null
                 instance?.clickedPositionSymbol = null
@@ -42,9 +48,21 @@ class OverlayAccessibilityService : AccessibilityService() {
             instance?.render()
         }
 
-        fun publishSignal(symbol: String, prediction: String, entry: String, news: String,
+        fun publishSignal(symbol: String, brokerSymbol: String, source: String, digits: Int,
+                          prediction: String, entry: String, news: String,
                           draft: DraftPlan?) {
-            signals[symbol.take(6).uppercase()] = Panels(prediction, entry, news, draft)
+            signals[symbol.take(6).uppercase()] = Panels(brokerSymbol, source, digits, prediction, entry, news, draft)
+            instance?.render()
+        }
+
+        fun publishQuote(symbol: String, brokerSymbol: String, source: String, bid: Double,
+                         ask: Double, tickTime: Long) {
+            quotes[symbol.take(6).uppercase()] = LiveQuote(brokerSymbol, source, bid, ask, tickTime)
+            instance?.render()
+        }
+
+        fun clearSignals() {
+            signals.clear()
             instance?.render()
         }
     }
@@ -61,6 +79,7 @@ class OverlayAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: LinearLayout? = null
     private var titleView: TextView? = null
+    private var modeView: TextView? = null
     private var bodyView: TextView? = null
     private var hintView: TextView? = null
     private var windowManager: WindowManager? = null
@@ -185,6 +204,10 @@ class OverlayAccessibilityService : AccessibilityService() {
     }
 
     private fun beginDraft() {
+        if (signals[chartSymbol]?.source != "mt5") {
+            toast("Harga masih dari feed publik; draft MT5 tidak tersedia.")
+            return
+        }
         val draft = signals[chartSymbol]?.draft
         if (draft == null || System.currentTimeMillis() - draft.createdAt > 45_000L) {
             toast("Sinyal aktif belum tersedia. Tunggu pembaruan prediksi.")
@@ -194,6 +217,16 @@ class OverlayAccessibilityService : AccessibilityService() {
         if (root?.packageName?.toString() != "net.metaquotes.metatrader5" ||
             brokerSymbol.isBlank()) {
             toast("Buka chart simbol yang sesuai di MT5.")
+            return
+        }
+        if (!signals[chartSymbol]?.brokerSymbol.equals(brokerSymbol, true)) {
+            toast("Simbol feed broker berbeda dari chart MT5.")
+            return
+        }
+        val quote = quotes[chartSymbol]
+        if (quote == null || !quote.brokerSymbol.equals(brokerSymbol, true) ||
+            System.currentTimeMillis() / 1000 - quote.tickTime > 10) {
+            toast("Bid/Ask broker belum segar; tunggu pembaruan MT5.")
             return
         }
         pendingDraft = draft
@@ -304,6 +337,7 @@ class OverlayAccessibilityService : AccessibilityService() {
             overlay?.let { manager.removeView(it) }
             overlay = null
             titleView = null
+            modeView = null
             bodyView = null
             hintView = null
             return
@@ -343,6 +377,16 @@ class OverlayAccessibilityService : AccessibilityService() {
                 textSize = 15f
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
+            val mode = TextView(this).apply {
+                setTextColor(Color.rgb(172, 211, 233))
+                textSize = 11f
+                setPadding(0, dp(5), 0, 0)
+                isClickable = true
+                setOnClickListener {
+                    SignalService.setScalpingMode(!SignalService.scalpingMode)
+                    render()
+                }
+            }
             val body = TextView(this).apply {
                 setTextColor(Color.WHITE)
                 textSize = 12.5f
@@ -355,6 +399,7 @@ class OverlayAccessibilityService : AccessibilityService() {
                 gravity = Gravity.END
             }
             view.addView(title)
+            view.addView(mode)
             view.addView(body)
             view.addView(hint)
             val params = WindowManager.LayoutParams(
@@ -370,10 +415,24 @@ class OverlayAccessibilityService : AccessibilityService() {
             manager.addView(view, params)
             overlay = view
             titleView = title
+            modeView = mode
             bodyView = body
             hintView = hint
         }
-        val current = signals[chartSymbol]
+        val received = signals[chartSymbol]
+        val symbolMismatch = received?.source == "mt5" && received.brokerSymbol.isNotBlank() &&
+            !received.brokerSymbol.equals(brokerSymbol, true)
+        val current = if (symbolMismatch) null else received
+        val liveQuote = quotes[chartSymbol]?.takeIf {
+            (it.source == "public" || it.brokerSymbol.equals(brokerSymbol, true)) &&
+                System.currentTimeMillis() / 1000 - it.tickTime in 0..30
+        }
+        val quoteLine = if (current != null && page <= 1) {
+            if (liveQuote != null)
+                "${if (liveQuote.source == "public") "Publik" else "MT5"} Bid ${String.format(Locale.US, "%.${current.digits}f", liveQuote.bid)}  " +
+                    "Ask ${String.format(Locale.US, "%.${current.digits}f", liveQuote.ask)}\n"
+            else "Bid/Ask menunggu data baru\n"
+        } else ""
         val position = selectedPosition
         val titles = arrayOf("Prediction", "Rencana Entry", "Berita", "Saran tersembunyi")
         val content = if (position != null) {
@@ -382,6 +441,8 @@ class OverlayAccessibilityService : AccessibilityService() {
                 "\nSL ${price(position.sl)} · TP ${price(position.tp)}" +
                 "\nEstimasi dasar TP sebelum SL: ${position.tpFirstPercent}%" +
                 "\nModel jarak tanpa tren/waktu; bukan peluang terkalibrasi."
+        } else if (symbolMismatch) {
+            "Simbol feed ${received?.brokerSymbol} berbeda dari chart $brokerSymbol. Periksa akun dan simbol MT5."
         } else when (page) {
             0 -> current?.prediction ?: "$chartSymbol · memuat prediksi..."
             1 -> current?.entry ?: "$chartSymbol · memuat area entry..."
@@ -389,10 +450,14 @@ class OverlayAccessibilityService : AccessibilityService() {
             else -> ""
         }
         titleView?.text = if (position != null) "Posisi ${position.symbol}" else titles[page]
-        bodyView?.text = content
+        modeView?.text = if (SignalService.scalpingMode)
+            "Mode: Scalping (riset) · ketuk untuk Reguler" else
+            "Mode: Reguler · ketuk untuk Scalping"
+        modeView?.visibility = if (position != null || page == 3) View.GONE else View.VISIBLE
+        bodyView?.text = quoteLine + content
         bodyView?.visibility = if (position == null && page == 3) View.GONE else View.VISIBLE
         hintView?.text = if (position != null) "Ketuk untuk tutup · periksa di MT5" else if (page == 3) "Geser untuk tampil" else if (page <= 1)
-            "${page + 1}/3 · ketuk untuk draft MT5 · geser" else "${page + 1}/3 · geser kiri/kanan"
+            (if (current?.source == "mt5") "${page + 1}/3 · ketuk untuk draft MT5 · geser" else "${page + 1}/3 · rencana publik · geser") else "${page + 1}/3 · geser kiri/kanan"
         overlay?.let { view ->
             val params = view.layoutParams as WindowManager.LayoutParams
             val width = if (position == null && page == 3) dp(170) else cardWidth()

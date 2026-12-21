@@ -18,13 +18,21 @@ class SignalService : Service() {
     companion object {
         @Volatile var running = false
             private set
-        @Volatile var latestSignal = "Memuat data publik..."
+        @Volatile var latestSignal = "Memuat analisis publik..."
             private set
+        @Volatile var scalpingMode = false
+            private set
+        fun setScalpingMode(value: Boolean) {
+            scalpingMode = value
+            latestSignal = if (value) "Memuat rencana scalping..." else "Memuat rencana reguler..."
+            OverlayAccessibilityService.clearSignals()
+        }
         private const val notificationId = 4217
         private const val notificationChannel = "trading_bot_monitor"
     }
 
     private var flutterEngine: FlutterEngine? = null
+    private var isolateStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,7 +50,7 @@ class SignalService : Service() {
         } else {
             Notification.Builder(this)
         }.setContentTitle("Trading Bot aktif")
-            .setContentText("Memantau data publik untuk overlay MT5")
+            .setContentText("Memantau analisis publik untuk overlay MT5")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
             .build()
@@ -53,7 +61,8 @@ class SignalService : Service() {
             startForeground(notificationId, notification)
         }
         running = true
-        latestSignal = "Memuat data publik..."
+        scalpingMode = false
+        latestSignal = "Memuat analisis publik..."
         OverlayAccessibilityService.setMonitoring(true)
 
         val loader = FlutterInjector.instance().flutterLoader()
@@ -63,8 +72,31 @@ class SignalService : Service() {
         flutterEngine = engine
         MethodChannel(engine.dartExecutor.binaryMessenger, "trading_bot/background")
             .setMethodCallHandler { call, result ->
+                if (call.method == "quote") {
+                    val symbol = call.argument<String>("symbol") ?: ""
+                    val brokerSymbol = call.argument<String>("brokerSymbol") ?: ""
+                    val bid = call.argument<Double>("bid")
+                    val ask = call.argument<Double>("ask")
+                    val tickTime = (call.argument<Number>("tickTime"))?.toLong() ?: 0L
+                    val source = call.argument<String>("source") ?: "public"
+                    if (bid != null && ask != null && bid > 0 && ask > bid) {
+                        OverlayAccessibilityService.publishQuote(
+                            symbol, brokerSymbol, source, bid, ask, tickTime)
+                    }
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                if (call.method == "scalpingMode") {
+                    result.success(scalpingMode)
+                    return@setMethodCallHandler
+                }
                 if (call.method != "signal") {
                     result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val requestedMode = call.argument<String>("analysisMode")
+                if (requestedMode != null && (requestedMode == "SCALPING") != scalpingMode) {
+                    result.success(null)
                     return@setMethodCallHandler
                 }
                 val state = call.argument<String>("state") ?: "ERROR"
@@ -73,8 +105,10 @@ class SignalService : Service() {
                 val digits = (call.argument<Int>("digits") ?: 2).coerceIn(0, 8)
                 val bid = call.argument<Double>("bid")
                 val ask = call.argument<Double>("ask")
+                val brokerSymbol = call.argument<String>("brokerSymbol") ?: ""
+                val source = call.argument<String>("source") ?: "public"
                 val quoteLine = if (bid != null && ask != null)
-                    "\nBid " + money(bid, digits) + "  Ask " + money(ask, digits) else ""
+                    "\nPublik Bid " + money(bid, digits) + "  Ask " + money(ask, digits) else ""
                 val message = if (state == "BUY" || state == "SELL") {
                     val entry = call.argument<Double>("entry") ?: 0.0
                     val sl = call.argument<Double>("sl") ?: 0.0
@@ -88,6 +122,8 @@ class SignalService : Service() {
                 }
                 val scenario = call.argument<Map<String, Any?>>("prediction")
                 val scenarioState = scenario?.get("state")?.toString() ?: "HOLD"
+                val scalp = (scenario?.get("mode") ?: call.argument<String>("analysisMode")) == "SCALPING"
+                val modeLabel = if (scalp) "Scalping" else "Reguler"
                 val direction = scenario?.get("direction")?.toString() ?: "—"
                 val bias = scenario?.get("bias")?.toString() ?: "neutral"
                 val regime = scenario?.get("regime")?.toString() ?: "unknown"
@@ -99,10 +135,12 @@ class SignalService : Service() {
                     "\nSkor setup $setupScore/100 · bukan peluang TP" else
                     "\nSkor setup — · tunggu sinyal aktif"
                 val predictionText = if (scenario == null) message + scoreLine else "$symbol · " +
-                    (if (scenarioState == "HOLD") "TUNGGU" else scenarioState) +
-                    "\nArah pantau $direction · MTF $bias " +
+                    (if (scalp) "SCALPING " else "REGULER ") +
+                    (if (scenarioState == "HOLD") "PANTAU" else scenarioState) +
+                    "\nArah pantau $direction · ${if (scalp) "M15/M30" else "MTF"} $bias " +
                     String.format(Locale.US, "%.0f", alignment * 100) + "%" +
-                    scoreLine + "\nRegime $regime\n$reason"
+                    scoreLine + "\nRegime $regime\n$reason" +
+                    (if (scalp) "\nBacktest proxy negatif · mode riset" else "")
                 val predictedEntry = (scenario?.get("entry") as? Number)?.toDouble()
                 val predictedSl = (scenario?.get("sl") as? Number)?.toDouble()
                 val predictedTp = (scenario?.get("tp") as? Number)?.toDouble()
@@ -113,17 +151,16 @@ class SignalService : Service() {
                 val newsEffect = scenario?.get("news_effect")?.toString()
                 val entryText = if (predictedEntry != null && predictedSl != null &&
                     predictedTp != null && rr != null) {
-                    "$symbol · $direction $entryType" +
-                        scoreLine +
+                    "$symbol · Rencana $modeLabel · $direction $entryType" +
                         (if (zoneLow != null && zoneHigh != null)
                             "\nArea ${money(zoneLow, digits)}–${money(zoneHigh, digits)}" else "") +
                         "\nEntry ${money(predictedEntry, digits)}" +
                         "\nSL ${money(predictedSl, digits)}  TP ${money(predictedTp, digits)}" +
                         "\nRR 1:${String.format(Locale.US, "%.1f", rr)}" +
                         (if (newsEffect != null) "\n$newsEffect" else "") +
-                        if (scenarioState == "HOLD") "\nRencana saja · tunggu validasi" else
-                            "\nCocokkan harga MT5 sebelum entry"
-                } else message + scoreLine
+                        (if (scenarioState == "HOLD") "\nValidasi sinyal belum terpenuhi" else "") +
+                        "\nHarga publik · cocokkan dengan MT5"
+                } else "$symbol · Rencana $modeLabel\nData harga/candle belum siap"
                 val news = call.argument<Map<String, Any?>>("news")
                 val newsStatus = news?.get("status")?.toString() ?: "disabled"
                 val newsBias = (news?.get("bias") as? Number)?.toDouble() ?: 0.0
@@ -150,7 +187,7 @@ class SignalService : Service() {
                     "Sumber berita belum tersedia\nAnalisis teknikal tetap berjalan"
                 }
                 latestSignal = "$symbol · $scenarioState · $reason"
-                val draft = if (scenarioState == "BUY" || scenarioState == "SELL") {
+                val draft = if (source == "mt5" && (scenarioState == "BUY" || scenarioState == "SELL")) {
                     if (predictedEntry != null && predictedSl != null && predictedTp != null &&
                         entryType == "LIMIT" && predictedEntry.isFinite() &&
                         predictedSl.isFinite() && predictedTp.isFinite() &&
@@ -166,18 +203,22 @@ class SignalService : Service() {
                     } else null
                 } else null
                 OverlayAccessibilityService.publishSignal(symbol,
-                    predictionText, entryText, newsText, draft)
+                    brokerSymbol, source, digits, predictionText, entryText, newsText, draft)
                 result.success(null)
             }
-        engine.dartExecutor.executeDartEntrypoint(
-            DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "backgroundMain")
-        )
     }
 
     private fun money(value: Double, digits: Int) =
         String.format(Locale.US, "%.${digits}f", value)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isolateStarted) {
+            isolateStarted = true
+            val loader = FlutterInjector.instance().flutterLoader()
+            flutterEngine?.dartExecutor?.executeDartEntrypoint(
+                DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "backgroundMain")
+            )
+        }
         return START_NOT_STICKY
     }
 

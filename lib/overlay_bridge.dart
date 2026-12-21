@@ -18,8 +18,7 @@ class OverlayBridge {
   static Future<void> openAccessibilitySettings() =>
       _channel.invokeMethod<void>('openAccessibilitySettings');
 
-  static Future<void> start() =>
-      _channel.invokeMethod<void>('startMonitoring');
+  static Future<void> start() => _channel.invokeMethod<void>('startMonitoring');
 
   static Future<void> stop() => _channel.invokeMethod<void>('stopMonitoring');
 }

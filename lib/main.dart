@@ -725,7 +725,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             SizedBox(width: 9),
             Expanded(
               child: Text(
-                'Harga dari feed publik dapat berbeda dari broker. Cocokkan harga dan spread di MT5 sebelum entry.',
+                'Analisis memakai data publik M15/M30/H1/H4. Harga publik bisa berbeda dari MT5; periksa harga broker sebelum entry.',
                 style: AppFontStyle.muted,
               ),
             ),
