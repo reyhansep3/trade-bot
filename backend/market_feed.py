@@ -57,6 +57,40 @@ def snapshot(symbol):
     return result
 
 
+def analysis_snapshot(symbol):
+    """Broker Bid/Ask and closed M15/M30/H1/H4 candles; no M5 model."""
+    import MetaTrader5 as mt5
+    periods = {
+        '15m': mt5.TIMEFRAME_M15, '30m': mt5.TIMEFRAME_M30,
+        '1h': mt5.TIMEFRAME_H1, '4h': mt5.TIMEFRAME_H4,
+    }
+    with MT5_LOCK:
+        if not mt5.initialize():
+            raise RuntimeError(f'MT5 connection failed: {mt5.last_error()}')
+        broker_symbol = _resolve_symbol(mt5, symbol)
+        spec = mt5.symbol_info(broker_symbol)
+        tick = mt5.symbol_info_tick(broker_symbol)
+        if spec is None or tick is None or tick.ask <= tick.bid or tick.bid <= 0:
+            raise RuntimeError('Invalid broker quote')
+        if int(time.time()) - int(tick.time) > 30:
+            raise RuntimeError('Broker quote is stale')
+        frames = {}
+        for name, period in periods.items():
+            rows = mt5.copy_rates_from_pos(broker_symbol, period, 1, 180)
+            if rows is None or len(rows) < 40:
+                raise RuntimeError(f'Insufficient {name} broker candles')
+            frames[name] = sorted(({
+                'time': int(r['time']), 'open': float(r['open']),
+                'high': float(r['high']), 'low': float(r['low']),
+                'close': float(r['close']), 'volume': float(r['tick_volume']),
+            } for r in rows), key=lambda r: r['time'])
+        return {
+            'symbol': broker_symbol, 'bid': float(tick.bid),
+            'ask': float(tick.ask), 'tick_time': int(tick.time),
+            'digits': int(spec.digits), 'frames': frames,
+        }
+
+
 def _resolve_symbol(mt5, symbol):
     names = [s.name for s in (mt5.symbols_get() or ())
              if s.name.upper().startswith(symbol)]
@@ -114,11 +148,12 @@ class Handler(BaseHTTPRequestHandler):
             self.stream_quotes()
             return
         symbol = parse_qs(parsed.query).get('symbol', [''])[0].upper()
-        if parsed.path != '/market' or symbol not in ('BTCUSD', 'XAUUSD'):
+        if parsed.path not in ('/market', '/analysis') or symbol not in ('BTCUSD', 'XAUUSD'):
             self.send_json(404, {'error': 'Unknown market'})
             return
         try:
-            self.send_json(200, snapshot(symbol))
+            self.send_json(200, analysis_snapshot(symbol) if parsed.path == '/analysis'
+                           else snapshot(symbol))
         except Exception as error:
             self.send_json(503, {'error': str(error)})
 

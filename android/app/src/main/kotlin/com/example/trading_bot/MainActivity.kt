@@ -1,7 +1,7 @@
 package com.example.trading_bot
 
-import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -14,16 +14,25 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "trading_bot/overlay")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "accessibilityEnabled" -> result.success(accessibilityEnabled())
+                    "overlayPermission" -> result.success(canDrawOverlays())
                     "monitoring" -> result.success(SignalService.running)
                     "monitorSignal" -> result.success(SignalService.latestSignal)
-                    "openAccessibilitySettings" -> {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    "openOverlaySettings" -> {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
                         result.success(null)
                     }
                     "startMonitoring" -> {
-                        if (!accessibilityEnabled()) {
-                            result.error("ACCESSIBILITY_REQUIRED", "Aktifkan aksesibilitas Trading Bot", null)
+                        if (!canDrawOverlays()) {
+                            result.error(
+                                "OVERLAY_REQUIRED",
+                                "Izinkan 'Tampilkan di atas aplikasi lain' untuk Trading Bot",
+                                null,
+                            )
                         } else {
                             try {
                                 val intent = Intent(this, SignalService::class.java)
@@ -47,11 +56,5 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun accessibilityEnabled(): Boolean {
-        val expected = ComponentName(this, OverlayAccessibilityService::class.java)
-        val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
-    }
+    private fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(this)
 }

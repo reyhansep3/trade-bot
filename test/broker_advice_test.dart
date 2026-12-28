@@ -2,6 +2,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_bot/broker_advice.dart';
 
 void main() {
+  test('broker analysis snapshot keeps broker quote and four frames', () {
+    final rows = [
+      for (var i = 0; i < 40; i++)
+        {
+          'time': i * 900,
+          'open': 100.0,
+          'high': 101.0,
+          'low': 99.0,
+          'close': 100.5,
+          'volume': 1.0,
+        },
+    ];
+    final snapshot = BrokerAnalysisSnapshot.fromJson({
+      'symbol': 'XAUUSDm',
+      'bid': 2300.123,
+      'ask': 2300.456,
+      'tick_time': 1800000000,
+      'digits': 3,
+      'frames': {'15m': rows, '30m': rows, '1h': rows, '4h': rows},
+    });
+    expect(snapshot.quote.bid, 2300.123);
+    expect(snapshot.quote.ask, 2300.456);
+    expect(snapshot.quote.digits, 3);
+    expect(snapshot.frames.keys, containsAll(['15m', '30m', '1h', '4h']));
+    expect(snapshot.frames.containsKey('5m'), isFalse);
+  });
+
   BrokerSnapshot snapshot(int now, {int tickLag = 0, double spread = 0.1}) {
     final start = (now ~/ 300 - 320) * 300;
     final candles = <Map<String, Object>>[];

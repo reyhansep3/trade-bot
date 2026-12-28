@@ -14,47 +14,74 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
 
+/**
+ * Foreground service that runs the Dart analysis isolate and shows the
+ * floating advice panel. It reads only this app's public feed; it does not
+ * read or control any other app.
+ */
 class SignalService : Service() {
     companion object {
         @Volatile var running = false
             private set
-        @Volatile var latestSignal = "Memuat data publik..."
+        @Volatile var latestSignal = "Memuat analisis publik..."
+            private set
+        @Volatile var scalpingMode = false
             private set
         private const val notificationId = 4217
         private const val notificationChannel = "trading_bot_monitor"
     }
 
     private var flutterEngine: FlutterEngine? = null
+    private var isolateStarted = false
+    private var overlay: OverlayController? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun toggleScalping() {
+        scalpingMode = !scalpingMode
+        latestSignal = if (scalpingMode) "Memuat rencana scalping..."
+        else "Memuat rencana reguler..."
+        overlay?.clearSignals()
+    }
 
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(
-                notificationChannel, "Trading Bot signal monitor",
-                NotificationManager.IMPORTANCE_LOW
-            ))
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    notificationChannel,
+                    "Trading Bot signal monitor",
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
         }
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, notificationChannel)
         } else {
             Notification.Builder(this)
         }.setContentTitle("Trading Bot aktif")
-            .setContentText("Memantau data publik untuk overlay MT5")
+            .setContentText("Analisis publik untuk panel saran mengambang")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(notificationId, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(
+                notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
         } else {
             startForeground(notificationId, notification)
         }
         running = true
-        latestSignal = "Memuat data publik..."
-        OverlayAccessibilityService.setMonitoring(true)
+        scalpingMode = false
+        latestSignal = "Memuat analisis publik..."
+        overlay = OverlayController(
+            this,
+            onToggleScalping = ::toggleScalping,
+            scalping = { scalpingMode },
+        ).also { it.setMonitoring(true) }
 
         val loader = FlutterInjector.instance().flutterLoader()
         loader.startInitialization(applicationContext)
@@ -63,127 +90,229 @@ class SignalService : Service() {
         flutterEngine = engine
         MethodChannel(engine.dartExecutor.binaryMessenger, "trading_bot/background")
             .setMethodCallHandler { call, result ->
-                if (call.method != "signal") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
-                val state = call.argument<String>("state") ?: "ERROR"
-                val detail = call.argument<String>("detail") ?: ""
-                val symbol = call.argument<String>("symbol") ?: "BTCUSD"
-                val digits = (call.argument<Int>("digits") ?: 2).coerceIn(0, 8)
-                val bid = call.argument<Double>("bid")
-                val ask = call.argument<Double>("ask")
-                val quoteLine = if (bid != null && ask != null)
-                    "\nBid " + money(bid, digits) + "  Ask " + money(ask, digits) else ""
-                val message = if (state == "BUY" || state == "SELL") {
-                    val entry = call.argument<Double>("entry") ?: 0.0
-                    val sl = call.argument<Double>("sl") ?: 0.0
-                    val tp = call.argument<Double>("tp") ?: 0.0
-                    symbol + " · " + state + " · feed publik" + quoteLine + "\nEntry " + money(entry, digits) +
-                        "   SL " + money(sl, digits) + "\nTP " + money(tp, digits) + "\n" + detail
-                } else if (state == "HOLD") {
-                    symbol + " · HOLD" + quoteLine + "\n" + detail
-                } else {
-                    symbol + " · DATA TIDAK SIAP" + quoteLine + "\n" + detail
-                }
-                val scenario = call.argument<Map<String, Any?>>("prediction")
-                val scenarioState = scenario?.get("state")?.toString() ?: "HOLD"
-                val direction = scenario?.get("direction")?.toString() ?: "—"
-                val bias = scenario?.get("bias")?.toString() ?: "neutral"
-                val regime = scenario?.get("regime")?.toString() ?: "unknown"
-                val alignment = (scenario?.get("alignment") as? Number)?.toDouble() ?: 0.0
-                val reason = scenario?.get("detail")?.toString() ?: detail
-                val setupScore = (scenario?.get("setup_score") as? Number)?.toInt()
-                    ?.takeIf { scenarioState == "BUY" || scenarioState == "SELL" }
-                val scoreLine = if (setupScore != null)
-                    "\nSkor setup $setupScore/100 · bukan peluang TP" else
-                    "\nSkor setup — · tunggu sinyal aktif"
-                val predictionText = if (scenario == null) message + scoreLine else "$symbol · " +
-                    (if (scenarioState == "HOLD") "TUNGGU" else scenarioState) +
-                    "\nArah pantau $direction · MTF $bias " +
-                    String.format(Locale.US, "%.0f", alignment * 100) + "%" +
-                    scoreLine + "\nRegime $regime\n$reason"
-                val predictedEntry = (scenario?.get("entry") as? Number)?.toDouble()
-                val predictedSl = (scenario?.get("sl") as? Number)?.toDouble()
-                val predictedTp = (scenario?.get("tp") as? Number)?.toDouble()
-                val rr = (scenario?.get("rr") as? Number)?.toDouble()
-                val zoneLow = (scenario?.get("entry_zone_low") as? Number)?.toDouble()
-                val zoneHigh = (scenario?.get("entry_zone_high") as? Number)?.toDouble()
-                val entryType = scenario?.get("entry_type")?.toString() ?: "MARKET"
-                val newsEffect = scenario?.get("news_effect")?.toString()
-                val entryText = if (predictedEntry != null && predictedSl != null &&
-                    predictedTp != null && rr != null) {
-                    "$symbol · $direction $entryType" +
-                        scoreLine +
-                        (if (zoneLow != null && zoneHigh != null)
-                            "\nArea ${money(zoneLow, digits)}–${money(zoneHigh, digits)}" else "") +
-                        "\nEntry ${money(predictedEntry, digits)}" +
-                        "\nSL ${money(predictedSl, digits)}  TP ${money(predictedTp, digits)}" +
-                        "\nRR 1:${String.format(Locale.US, "%.1f", rr)}" +
-                        (if (newsEffect != null) "\n$newsEffect" else "") +
-                        if (scenarioState == "HOLD") "\nRencana saja · tunggu validasi" else
-                            "\nCocokkan harga MT5 sebelum entry"
-                } else message + scoreLine
-                val news = call.argument<Map<String, Any?>>("news")
-                val newsStatus = news?.get("status")?.toString() ?: "disabled"
-                val newsBias = (news?.get("bias") as? Number)?.toDouble() ?: 0.0
-                val headlines = (news?.get("headlines") as? List<*>)
-                    ?.mapNotNull { it as? Map<*, *> }?.take(2) ?: emptyList()
-                val newsText = if (newsStatus == "ok") {
-                    val event = news?.get("event")?.toString()
-                    val header = "Bias ${String.format(Locale.US, "%+.2f", newsBias)}" +
-                        (if (news?.get("blackout") == true) " · BLACKOUT" else "") +
-                        (if (event != null) "\nEvent USD: $event" else "")
-                    val items = if (headlines.isEmpty()) "\nBelum ada judul relevan 24 jam" else
-                        headlines.joinToString("") { item ->
-                            val title = item["title"]?.toString()?.take(85) ?: ""
-                            val sentiment = item["sentiment"]?.toString() ?: "neutral"
-                            val impact = item["impact"]?.toString() ?: "low"
-                            val confidence = (item["confidence"] as? Number)?.toDouble() ?: 0.0
-                            "\n• $title\n  $sentiment · $impact · " +
-                                String.format(Locale.US, "%.0f%%", confidence * 100)
+                when (call.method) {
+                    "quote" -> {
+                        val symbol = call.argument<String>("symbol") ?: ""
+                        val bid = call.argument<Double>("bid")
+                        val ask = call.argument<Double>("ask")
+                        val tickTime = (call.argument<Number>("tickTime"))?.toLong() ?: 0L
+                        val source = call.argument<String>("source") ?: "public"
+                        if (bid != null && ask != null && bid > 0 && ask > bid) {
+                            overlay?.publishQuote(symbol, source, bid, ask, tickTime)
                         }
-                    header + items
-                } else if (newsStatus == "disabled") {
-                    "Analisis berita dimatikan"
-                } else {
-                    "Sumber berita belum tersedia\nAnalisis teknikal tetap berjalan"
+                        result.success(null)
+                    }
+                    "scalpingMode" -> result.success(scalpingMode)
+                    "signal" -> {
+                        handleSignal(call)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
-                latestSignal = "$symbol · $scenarioState · $reason"
-                val draft = if (scenarioState == "BUY" || scenarioState == "SELL") {
-                    if (predictedEntry != null && predictedSl != null && predictedTp != null &&
-                        entryType == "LIMIT" && predictedEntry.isFinite() &&
-                        predictedSl.isFinite() && predictedTp.isFinite() &&
-                        predictedEntry > 0 && predictedSl > 0 && predictedTp > 0 &&
-                        (if (scenarioState == "BUY")
-                            predictedSl < predictedEntry && predictedEntry < predictedTp
-                         else predictedTp < predictedEntry && predictedEntry < predictedSl)) {
-                        OverlayAccessibilityService.DraftPlan(
-                            scenarioState, entryType, money(predictedEntry, digits),
-                            money(predictedSl, digits), money(predictedTp, digits),
-                            System.currentTimeMillis()
-                        )
-                    } else null
-                } else null
-                OverlayAccessibilityService.publishSignal(symbol,
-                    predictionText, entryText, newsText, draft)
-                result.success(null)
             }
-        engine.dartExecutor.executeDartEntrypoint(
-            DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "backgroundMain")
-        )
+    }
+
+    private fun handleSignal(call: io.flutter.plugin.common.MethodCall) {
+        val requestedMode = call.argument<String>("analysisMode")
+        if (requestedMode != null && (requestedMode == "SCALPING") != scalpingMode) return
+
+        val state = call.argument<String>("state") ?: "ERROR"
+        val detail = call.argument<String>("detail") ?: ""
+        val symbol = call.argument<String>("symbol") ?: "BTCUSD"
+        val digits = (call.argument<Int>("digits") ?: 2).coerceIn(0, 8)
+        val bid = call.argument<Double>("bid")
+        val ask = call.argument<Double>("ask")
+        val quoteLine = if (bid != null && ask != null) {
+            "\nPublik Bid " + money(bid, digits) + "  Ask " + money(ask, digits)
+        } else {
+            ""
+        }
+        val message = when (state) {
+            "BUY", "SELL" -> {
+                val entry = call.argument<Double>("entry") ?: 0.0
+                val sl = call.argument<Double>("sl") ?: 0.0
+                val tp = call.argument<Double>("tp") ?: 0.0
+                symbol + " · " + state + " · feed publik" + quoteLine +
+                    "\nEntry " + money(entry, digits) +
+                    "   SL " + money(sl, digits) + "\nTP " + money(tp, digits) +
+                    "\n" + detail
+            }
+            "HOLD" -> symbol + " · HOLD" + quoteLine + "\n" + detail
+            else -> symbol + " · DATA TIDAK SIAP" + quoteLine + "\n" + detail
+        }
+
+        val scenario = call.argument<Map<String, Any?>>("prediction")
+        // Measured results of earlier advice, as one ready-made line each.
+        val track = call.argument<Map<String, Any?>>("track")
+        val signalTrack = track?.get("signal")?.toString()?.let { "\n$it" } ?: ""
+        val planTrack = track?.get("plan")?.toString()?.let { "\n$it" } ?: ""
+        val scenarioState = scenario?.get("state")?.toString() ?: "HOLD"
+        val scalp = (scenario?.get("mode") ?: requestedMode) == "SCALPING"
+        val modeLabel = if (scalp) "Scalping" else "Reguler"
+        val direction = scenario?.get("direction")?.toString() ?: "—"
+        val bias = scenario?.get("bias")?.toString() ?: "neutral"
+        val regime = scenario?.get("regime")?.toString() ?: "unknown"
+        val sidewaysWarning = if (regime == "ranging") {
+            "⚠ SIDEWAYS · tren H1/H4 lemah; periksa setup\n"
+        } else {
+            ""
+        }
+        val alignment = (scenario?.get("alignment") as? Number)?.toDouble() ?: 0.0
+        val reason = scenario?.get("detail")?.toString() ?: detail
+        val setupScore = (scenario?.get("setup_score") as? Number)?.toInt()
+            ?.takeIf { scenarioState == "BUY" || scenarioState == "SELL" }
+        val scoreLine = if (setupScore != null) {
+            "\nSkor setup $setupScore/100 · bukan peluang TP"
+        } else {
+            "\nSkor setup — · tunggu sinyal aktif"
+        }
+        val predictionText = if (scenario == null) {
+            message + scoreLine
+        } else {
+            sidewaysWarning + "$symbol · " +
+                (if (scalp) "SCALPING " else "REGULER ") +
+                (if (scenarioState == "HOLD") "PANTAU" else scenarioState) +
+                "\nArah pantau $direction · ${if (scalp) "M15/M30" else "MTF"} $bias " +
+                String.format(Locale.US, "%.0f", alignment * 100) + "%" +
+                scoreLine + "\nRegime $regime\n$reason" +
+                (if (scalp) "\nBacktest proxy negatif · mode riset" else "")
+        }
+
+        val predictedEntry = (scenario?.get("entry") as? Number)?.toDouble()
+        val predictedSl = (scenario?.get("sl") as? Number)?.toDouble()
+        val predictedTp = (scenario?.get("tp") as? Number)?.toDouble()
+        val rr = (scenario?.get("rr") as? Number)?.toDouble()
+        val zoneLow = (scenario?.get("entry_zone_low") as? Number)?.toDouble()
+        val zoneHigh = (scenario?.get("entry_zone_high") as? Number)?.toDouble()
+        val entryType = scenario?.get("entry_type")?.toString() ?: "MARKET"
+        val newsEffect = scenario?.get("news_effect")?.toString()
+        val entryBasis = scenario?.get("entry_basis")?.toString()
+        val slBasis = scenario?.get("sl_basis")?.toString()
+        val tpBasis = scenario?.get("tp_basis")?.toString()
+        val planReason = scenario?.get("plan_reason")?.toString()
+        val active = scenarioState == "BUY" || scenarioState == "SELL"
+        val entryText = if (predictedEntry != null && predictedSl != null &&
+            predictedTp != null && rr != null
+        ) {
+            sidewaysWarning + "$symbol · $modeLabel · $direction $entryType\n" +
+                (if (active) "✅ AKTIF · syarat terpenuhi" else "⏳ BELUM YAKIN · tunggu konfirmasi") +
+                (
+                    if (zoneLow != null && zoneHigh != null) {
+                        "\nArea ${money(zoneLow, digits)}–${money(zoneHigh, digits)}"
+                    } else {
+                        ""
+                    }
+                    ) +
+                "\nEntry ${money(predictedEntry, digits)}" +
+                "\nSL ${money(predictedSl, digits)}  TP ${money(predictedTp, digits)}" +
+                "\nRR 1:${String.format(Locale.US, "%.1f", rr)}" +
+                (if (entryBasis != null) "\nEntry: $entryBasis" else "") +
+                (if (slBasis != null) "\nSL: $slBasis" else "") +
+                (if (tpBasis != null) "\nTP: $tpBasis" else "") +
+                (if (newsEffect != null) "\n$newsEffect" else "") +
+                (if (!active) "\n$reason" else "") +
+                signalTrack +
+                "\nHarga publik · ketik SL/TP sendiri di MT5"
+        } else {
+            sidewaysWarning + "$symbol · $modeLabel\n⏳ BELUM ADA ENTRY YAKIN\n" +
+                (planReason ?: reason.ifEmpty { "Data harga/candle belum siap" }) +
+                signalTrack +
+                "\nLihat halaman Rencana Entry untuk skenario"
+        }
+
+        // Always-on scenario: structure levels when the chart offers them,
+        // otherwise an ATR/EMA pullback plan. Never presented as a signal.
+        val plan = scenario?.get("plan") as? Map<*, *>
+        fun planNumber(name: String) = (plan?.get(name) as? Number)?.toDouble()
+        val planEntry = planNumber("entry")
+        val planSl = planNumber("sl")
+        val planTp = planNumber("tp")
+        val planRr = planNumber("rr")
+        val planText = if (planEntry != null && planSl != null &&
+            planTp != null && planRr != null
+        ) {
+            val low = planNumber("entry_zone_low")
+            val high = planNumber("entry_zone_high")
+            val fromStructure = plan?.get("plan_source") == "STRUCTURE"
+            val note = plan?.get("plan_note")?.toString()
+            (if (regime == "volatile") "⚠ VOLATILE · SL lebar; kecilkan lot\n" else sidewaysWarning) +
+                "$symbol · Rencana $modeLabel · " +
+                "${plan?.get("direction") ?: direction} ${plan?.get("entry_type") ?: "LIMIT"}" +
+                (if (low != null && high != null) {
+                    "\nArea ${money(low, digits)}–${money(high, digits)}"
+                } else {
+                    ""
+                }) +
+                "\nEntry ${money(planEntry, digits)}" +
+                "\nSL ${money(planSl, digits)}  TP ${money(planTp, digits)}" +
+                "\nRR 1:${String.format(Locale.US, "%.1f", planRr)}" +
+                (if (fromStructure) {
+                    "\nDasar: zona swing (struktur)"
+                } else {
+                    "\nDasar: pullback ATR/EMA (cadangan)" +
+                        (if (note != null) "\nStruktur: $note" else "")
+                }) +
+                (plan?.get("news_effect")?.let { "\n$it" } ?: "") +
+                "\n" + (if (active) "Sinyal aktif · lihat Entry Yakin" else "Skenario saja · bukan sinyal") +
+                planTrack +
+                "\nHarga publik · ketik SL/TP sendiri di MT5"
+        } else {
+            "$symbol · Rencana $modeLabel\n" +
+                reason.ifEmpty { "Data harga/candle belum siap" } +
+                "\nLevel muncul setelah data valid"
+        }
+
+        val news = call.argument<Map<String, Any?>>("news")
+        val newsStatus = news?.get("status")?.toString() ?: "disabled"
+        val newsBias = (news?.get("bias") as? Number)?.toDouble() ?: 0.0
+        val headlines = (news?.get("headlines") as? List<*>)
+            ?.mapNotNull { it as? Map<*, *> }?.take(2) ?: emptyList()
+        val newsText = when (newsStatus) {
+            "ok" -> {
+                val event = news?.get("event")?.toString()
+                val header = "Bias ${String.format(Locale.US, "%+.2f", newsBias)}" +
+                    (if (news?.get("blackout") == true) " · BLACKOUT" else "") +
+                    (if (event != null) "\nEvent USD: $event" else "")
+                val items = if (headlines.isEmpty()) {
+                    "\nBelum ada judul relevan 24 jam"
+                } else {
+                    headlines.joinToString("") { item ->
+                        val title = item["title"]?.toString()?.take(85) ?: ""
+                        val sentiment = item["sentiment"]?.toString() ?: "neutral"
+                        val impact = item["impact"]?.toString() ?: "low"
+                        val confidence = (item["confidence"] as? Number)?.toDouble() ?: 0.0
+                        "\n• $title\n  $sentiment · $impact · " +
+                            String.format(Locale.US, "%.0f%%", confidence * 100)
+                    }
+                }
+                header + items
+            }
+            "disabled" -> "Analisis berita dimatikan"
+            else -> "Sumber berita belum tersedia\nAnalisis teknikal tetap berjalan"
+        }
+
+        latestSignal = "$symbol · $scenarioState · $reason"
+        overlay?.publishSignal(symbol, digits, predictionText, planText, entryText, newsText)
     }
 
     private fun money(value: Double, digits: Int) =
         String.format(Locale.US, "%.${digits}f", value)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isolateStarted) {
+            isolateStarted = true
+            val loader = FlutterInjector.instance().flutterLoader()
+            flutterEngine?.dartExecutor?.executeDartEntrypoint(
+                DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "backgroundMain"),
+            )
+        }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         running = false
-        OverlayAccessibilityService.setMonitoring(false)
+        overlay?.destroy()
+        overlay = null
         flutterEngine?.destroy()
         flutterEngine = null
         super.onDestroy()

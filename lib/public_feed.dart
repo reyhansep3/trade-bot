@@ -17,9 +17,10 @@ class PublicFeed {
     if (response.statusCode != 200) {
       throw StateError('Sumber publik HTTP ${response.statusCode}');
     }
-    final body = await utf8.decoder.bind(response).join().timeout(
-      const Duration(seconds: 8),
-    );
+    final body = await utf8.decoder
+        .bind(response)
+        .join()
+        .timeout(const Duration(seconds: 8));
     return (jsonDecode(body) as Map).cast<String, dynamic>();
   }
 
@@ -41,9 +42,11 @@ class PublicFeed {
     final bars = <Candle>[];
     for (final row in rows) {
       if (row['isOpen'] == true) continue;
-      final time = DateTime.parse(row['openTime'] as String)
-          .toUtc()
-          .millisecondsSinceEpoch ~/ 1000;
+      final time =
+          DateTime.parse(
+            row['openTime'] as String,
+          ).toUtc().millisecondsSinceEpoch ~/
+          1000;
       final candle = Candle(
         time,
         (row['open'] as num).toDouble(),
@@ -69,11 +72,19 @@ class PublicFeed {
 }
 
 class PublicQuote {
-  const PublicQuote(this.symbol, this.bid, this.ask, this.time, this.open);
+  const PublicQuote(
+    this.symbol,
+    this.bid,
+    this.ask,
+    this.time,
+    this.open, {
+    this.digits = 2,
+  });
   final String symbol;
   final double bid, ask;
   final int time;
   final bool open;
+  final int digits;
 }
 
 class PublicAdvisor {
@@ -150,10 +161,12 @@ class PublicAdvisor {
     if (_barTime != latest.time) {
       _barTime = latest.time;
       _setup = null;
-      final up = _ema(m5, 9) > _ema(m5, 21) &&
+      final up =
+          _ema(m5, 9) > _ema(m5, 21) &&
           _ema(h1, 9) > _ema(h1, 21) &&
           latest.close > m5[m5.length - 4].close;
-      final down = _ema(m5, 9) < _ema(m5, 21) &&
+      final down =
+          _ema(m5, 9) < _ema(m5, 21) &&
           _ema(h1, 9) < _ema(h1, 21) &&
           latest.close < m5[m5.length - 4].close;
       if (up != down) {
