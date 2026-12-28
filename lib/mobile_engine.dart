@@ -10,6 +10,7 @@ import 'paper_store.dart';
 import 'news_analysis.dart';
 import 'prediction.dart';
 import 'public_feed.dart';
+import 'market_regime.dart';
 
 class Candle {
   const Candle(
@@ -25,10 +26,10 @@ class Candle {
 }
 
 class SignalView {
-  const SignalView(this.label, this.probability, this.up);
+  const SignalView(this.label, this.probability, this.up, {this.sideways = false});
   final String label;
   final double probability;
-  final bool up;
+  final bool up, sideways;
 }
 
 class BotSignal {
@@ -152,7 +153,8 @@ class LocalModel {
       if (bars.length < 30) continue;
       final f = candleFeatures(bars);
       final label = minutes < 60 ? '${minutes}m' : '${minutes ~/ 60}h';
-      views.add(SignalView(label, _predict([1, ...f]), f.first > 0));
+      views.add(SignalView(label, _predict([1, ...f]), f.first > 0,
+          sideways: MarketRegime.evaluate(bars)?.sideways == true));
     }
     if (views.isEmpty) return const BotSignal(false, 0, []);
     const weights = [1.0, 1.5, 2.0, 2.5];
@@ -165,7 +167,7 @@ class LocalModel {
     final probability = weighted / total;
     final recent = views.skip(math.max(0, views.length - 2));
     return BotSignal(
-      probability >= 0.64 && recent.every((v) => v.up),
+      probability >= 0.64 && recent.every((v) => v.up && !v.sideways),
       probability,
       views,
     );
@@ -553,6 +555,8 @@ class MobileEngine extends ChangeNotifier {
       final spread = candle.close * AdviceConfig.paperSpreadRate;
       final primary = <String, Object?>{
         'state': signal.buy ? 'BUY' : 'HOLD',
+        if (signal.views.skip(math.max(0, signal.views.length - 2)).any((v) => v.sideways))
+          'regime': 'ranging',
         'sl': candle.close * 0.997,
       };
       paperScenario = _predictor.evaluate('BTCUSD',

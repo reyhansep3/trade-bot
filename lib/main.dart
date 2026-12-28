@@ -882,9 +882,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                 children: [
                   Expanded(child: Text(view.label, style: AppFontStyle.body)),
                   Text(
-                    view.up ? 'Naik' : 'Turun',
+                    view.sideways ? 'Sideways' : view.up ? 'Naik' : 'Turun',
                     style: TextStyle(
-                      color: view.up ? AppColor.green : AppColor.red,
+                      color: view.sideways ? AppColor.amber : view.up ? AppColor.green : AppColor.red,
                     ),
                   ),
                   const SizedBox(width: 12),

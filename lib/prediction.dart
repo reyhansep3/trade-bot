@@ -4,6 +4,7 @@ import 'advice_config.dart';
 import 'mobile_engine.dart';
 import 'public_feed.dart';
 import 'news_analysis.dart';
+import 'market_regime.dart';
 
 /// Closed-candle technical scenario. It does not estimate calibrated win odds.
 class PredictionAdvisor {
@@ -64,7 +65,8 @@ class PredictionAdvisor {
       final slow = _ema(bars, AdviceConfig.emaSlow);
       final localAtr = _atr(bars);
       final slope = fast - slow;
-      final direction = slope.abs() < localAtr * AdviceConfig.minTrendAtr
+      final direction = MarketRegime.evaluate(bars)?.sideways == true ||
+          slope.abs() < localAtr * AdviceConfig.minTrendAtr
           ? 0 : (slope > 0 ? 1 : -1);
       directions[item.key] = direction;
       mtfViews[item.key] = {
@@ -80,7 +82,9 @@ class PredictionAdvisor {
     final bias = score > 0 ? 'bullish' : score < 0 ? 'bearish' : 'neutral';
     final alignment = score.abs() / total;
     final spread = quote.ask - quote.bid;
-    final regime = atr1 > 0 && atr4 / atr1 > AdviceConfig.maxAtrRatioH1
+    final regime = oldSignal['regime'] == 'ranging'
+        ? 'ranging'
+        : atr1 > 0 && atr4 / atr1 > AdviceConfig.maxAtrRatioH1
         ? 'volatile' : directions['1h'] == 0 || directions['4h'] == 0
         ? 'ranging' : 'trending';
     final oldState = oldSignal['state'];
@@ -149,6 +153,9 @@ class PredictionAdvisor {
     if (news?.blackout == true) {
       return wait('Blackout event USD: ${news!.event}; level hanya rencana');
     }
+    if (useRegimeFilter && regime == 'ranging') {
+      return wait('Pasar sideways / ranging; level hanya rencana');
+    }
     if (primaryDirection == null) {
       return wait('Sinyal entry utama HOLD; level hanya rencana');
     }
@@ -172,9 +179,6 @@ class PredictionAdvisor {
         (directions['1h'] != side || directions['4h'] != side ||
          alignment < AdviceConfig.minAlignment)) {
       return wait('Arah MTF tidak sejalan dengan entry utama; level hanya rencana');
-    }
-    if (useRegimeFilter && regime == 'ranging') {
-      return wait('Regime ranging; level hanya rencana');
     }
     if (spread > (AdviceConfig.maxSpread[symbol] ?? 0)) {
       return wait('Spread melebihi batas instrumen; level hanya rencana');

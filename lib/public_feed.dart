@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'mobile_engine.dart';
+import 'market_regime.dart';
 
 /// Public, read-only market data. No MT5 credentials or order endpoint.
 class PublicFeed {
@@ -112,6 +113,7 @@ class PublicAdvisor {
     int now,
   ) {
     final digits = symbol == 'XAUUSD' ? 2 : 2;
+    var regime = 'unknown';
     Map<String, Object?> hold(String detail) => {
       'symbol': symbol,
       'state': 'HOLD',
@@ -121,6 +123,7 @@ class PublicAdvisor {
       'tickTime': quote.time,
       'digits': digits,
       'source': 'biquote',
+      'regime': regime,
     };
     if (!quote.open || now - quote.time > 30 || quote.time > now + 10) {
       return hold('Pasar tutup atau kutipan publik terlambat');
@@ -137,6 +140,17 @@ class PublicAdvisor {
     }
     if (now - (h1.last.time + 3600) > 7200) {
       return hold('Candle H1 publik terlambat');
+    }
+    if (latest.time + 300 > now || h1.last.time + 3600 > now) {
+      return hold('Candle publik belum tertutup');
+    }
+    final ranging = MarketRegime.evaluate(m5)?.sideways == true ||
+        MarketRegime.evaluate(h1)?.sideways == true;
+    regime = ranging ? 'ranging' : 'trending';
+    if (ranging) {
+      _barTime = latest.time;
+      _setup = null;
+      return hold('Pasar sideways / ranging; tunggu tren');
     }
     final atr = _atr(m5);
     final spread = quote.ask - quote.bid;
@@ -188,6 +202,7 @@ class PublicAdvisor {
     }
     return {
       ...setup,
+      'regime': regime,
       'bid': quote.bid,
       'ask': quote.ask,
       'tickTime': quote.time,
