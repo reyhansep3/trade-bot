@@ -6,8 +6,9 @@ class OverlayBridge {
 
   static bool get supported => Platform.isAndroid;
 
-  static Future<bool> accessibilityEnabled() async =>
-      await _channel.invokeMethod<bool>('accessibilityEnabled') ?? false;
+  /// Whether "display over other apps" (SYSTEM_ALERT_WINDOW) is granted.
+  static Future<bool> overlayPermission() async =>
+      await _channel.invokeMethod<bool>('overlayPermission') ?? false;
 
   static Future<bool> monitoring() async =>
       await _channel.invokeMethod<bool>('monitoring') ?? false;
@@ -15,8 +16,8 @@ class OverlayBridge {
   static Future<String> signal() async =>
       await _channel.invokeMethod<String>('monitorSignal') ?? 'Menunggu data';
 
-  static Future<void> openAccessibilitySettings() =>
-      _channel.invokeMethod<void>('openAccessibilitySettings');
+  static Future<void> openOverlaySettings() =>
+      _channel.invokeMethod<void>('openOverlaySettings');
 
   static Future<void> start() => _channel.invokeMethod<void>('startMonitoring');
 

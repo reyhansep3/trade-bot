@@ -60,4 +60,28 @@ class AdviceConfig {
   static const volatileStopMultiplier = 1.5;
   static const newsStopBufferAtr = 0.25;
   static const entryPlanValidityMinutes = 15;
+
+  // Outcome tracking (overlay). A setup whose quotes paused for longer than
+  // the gap is caught up from closed M15 candles instead of live prices.
+  static const useSignalTracking = true;
+  static const trackMaxGapSeconds = 300;
+  static const trackMaxHoldHours = 72;
+  static const trackMaxClosed = 1000;
+
+  // Structure plan (overlay). Distances are multiples of the ATR of the
+  // trading timeframe: H1 in Reguler, M15 in Scalping.
+  static const planMinRiskAtr = 1.0;
+  static const planMaxRiskAtr = 2.5;
+  static const planMaxEntryDistanceAtr = 2.0;
+  static const planZoneToleranceAtr = 0.3;
+  static const planStopBufferAtr = 0.3;
+  static const planMinRewardRisk = 1.5;
+  static const planMaxRewardRisk = 3.0;
+  static const planMinRewardRiskScalp = 1.5;
+  static const planMaxRewardRiskScalp = 2.5;
+  static const planRequireStructure = true;
+  static const planStrictStructure = false;
+  static const planUseTrapFilter = true;
+  static const planUseRetracementEntry = true;
+  static const planEnterOnBounce = true;
 }

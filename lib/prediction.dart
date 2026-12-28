@@ -4,6 +4,7 @@ import 'advice_config.dart';
 import 'mobile_engine.dart';
 import 'public_feed.dart';
 import 'news_analysis.dart';
+import 'structure_plan.dart';
 
 /// Closed-candle technical scenario. It does not estimate calibrated win odds.
 class PredictionAdvisor {
@@ -13,20 +14,26 @@ class PredictionAdvisor {
     this.useAtrSltp = AdviceConfig.useAtrSltp,
     this.useSessionFilter = AdviceConfig.useSessionFilter,
     this.usePlannedEntry = false,
+    this.useStructurePlan = false,
     this.usePullbackConfirmation = false,
     this.useScalpFallback = false,
     this.useMtfPrimary = false,
     this.scalpMode = false,
+    this.enterOnBounce = AdviceConfig.planEnterOnBounce,
+    this.planner = const StructurePlanner(),
   });
   final bool useMtfFilter,
       useRegimeFilter,
       useAtrSltp,
       useSessionFilter,
       usePlannedEntry,
+      useStructurePlan,
       usePullbackConfirmation,
       useScalpFallback,
       useMtfPrimary,
-      scalpMode;
+      scalpMode,
+      enterOnBounce;
+  final StructurePlanner planner;
 
   Map<String, Object?> evaluate(
     String symbol,
@@ -38,6 +45,10 @@ class PredictionAdvisor {
   }) {
     final mtfViews = <String, Object?>{};
     final levels = <String, Object?>{};
+    // Always-available scenario for the "Rencana Entry" page. `levels` only
+    // holds what the strict rules accept; this never goes missing while the
+    // quote and candles are valid.
+    Map<String, Object?>? plan;
     Map<String, Object?> hold(String reason, {String bias = 'neutral'}) => {
       'state': 'HOLD',
       'mode': scalpMode ? 'SCALPING' : 'REGULER',
@@ -49,6 +60,7 @@ class PredictionAdvisor {
       'news_status': news?.status ?? 'disabled',
       'timeframes': mtfViews,
       ...levels,
+      'plan': ?plan,
     };
     if (!AdviceConfig.usePrediction) return hold('Prediksi dimatikan');
     if (!quote.open ||
@@ -151,98 +163,153 @@ class PredictionAdvisor {
         ? 'BUY'
         : fallbackSide < 0
         ? 'SELL'
-        : null;
+        // Flat on every measure: lean with price against the H1 average so
+        // the plan page still has a side to show.
+        : (quote.bid + quote.ask) / 2 >= _ema(h1, AdviceConfig.emaSlow)
+        ? 'BUY'
+        : 'SELL';
     final direction =
         primaryDirection ??
         (scalpMode ? scalpDirection : mtfDirection) ??
         candidateDirection;
     final minSl = AdviceConfig.minSlDistance[symbol];
     final minTp = AdviceConfig.minTpDistance[symbol];
-    if (direction != null && minSl != null && minTp != null) {
-      final buy = direction == 'BUY';
-      final side = buy ? 1 : -1;
-      final quoteEntry = buy ? quote.ask : quote.bid;
-      final opposingNews =
-          news?.status == 'ok' &&
-          news!.bias * side < -AdviceConfig.newsOppositionThreshold;
-      final pullback = scalpMode
-          ? 0.2
-          : regime == 'volatile' || opposingNews
-          ? AdviceConfig.volatileEntryPullbackAtr
-          : AdviceConfig.entryPullbackAtr;
-      final reference = scalpMode ? m15 : h1;
-      final referenceAtr = scalpMode ? _atr(m15) : atr1;
-      final ema21 = _ema(reference, AdviceConfig.emaSlow);
-      final entry = usePlannedEntry
-          ? (buy
-                ? math.min(
-                    quoteEntry,
-                    math.max(ema21, quoteEntry - referenceAtr * pullback),
-                  )
-                : math.max(
-                    quoteEntry,
-                    math.min(ema21, quoteEntry + referenceAtr * pullback),
-                  ))
-          : quoteEntry;
-      final swing = buy ? _low(reference) : _high(reference);
-      final structureDistance = buy
-          ? entry - swing + referenceAtr * AdviceConfig.structureBufferAtr
-          : swing - entry + referenceAtr * AdviceConfig.structureBufferAtr;
-      final baseRisk = scalpMode
-          ? [
-              referenceAtr * 1.5,
-              _atr(frames['30m']!) * 0.75,
-              spread * 5,
-            ].reduce(math.max)
-          : useAtrSltp
-          ? [
-              minSl,
-              atr1 * AdviceConfig.slAtrH1,
-              atr4 * AdviceConfig.slAtrH4,
-              structureDistance,
-              spread / AdviceConfig.spreadRiskLimit,
-            ].reduce(math.max)
-          : oldSignal['sl'] is num
-          ? (entry - (oldSignal['sl'] as num).toDouble()).abs()
-          : math.max(minSl, atr1 * AdviceConfig.slAtrH1);
-      final newsImpact =
-          news?.status == 'ok' &&
-          (news!.blackout ||
-              news.articles.any((item) => item.impact == 'high'));
-      final risk =
-          baseRisk *
-              (regime == 'volatile'
-                  ? (scalpMode ? 1.0 : AdviceConfig.volatileStopMultiplier)
-                  : 1.0) +
-          (newsImpact ? referenceAtr * AdviceConfig.newsStopBufferAtr : 0.0);
-      final reward = scalpMode
-          ? risk * 1.5
-          : math.max(minTp, risk * AdviceConfig.minRewardRisk);
-      if (risk.isFinite && risk > 0 && entry - side * risk > 0) {
-        double round(double value) =>
-            double.parse(value.toStringAsFixed(quote.digits));
-        final sl = round(entry - side * risk);
-        final tp = round(entry + side * reward);
-        final zoneHalf = referenceAtr * AdviceConfig.entryZoneAtr / 2;
-        levels.addAll({
-          'mode': scalpMode ? 'SCALPING' : 'REGULER',
-          'direction': direction,
-          'entry': round(entry),
-          'sl': sl,
-          'tp': tp,
-          'entry_zone_low': round(entry - zoneHalf),
-          'entry_zone_high': round(entry + zoneHalf),
-          'rr': (tp - entry).abs() / (entry - sl).abs(),
-          'entry_type': usePlannedEntry ? 'LIMIT' : 'MARKET',
-          'news_effect': newsImpact
-              ? 'Buffer berita pada SL/TP'
-              : 'Berita netral pada level',
-          'risk_scale':
-              news?.status == 'ok' &&
-                  news!.bias.abs() < AdviceConfig.newsOppositionThreshold
-              ? AdviceConfig.singleConfirmationRiskMultiplier
-              : 1.0,
-        });
+    if (minSl != null && minTp != null) {
+      Map<String, Object?>? basicLevels() {
+        final buy = direction == 'BUY';
+        final side = buy ? 1 : -1;
+        final quoteEntry = buy ? quote.ask : quote.bid;
+        final opposingNews =
+            news?.status == 'ok' &&
+            news!.bias * side < -AdviceConfig.newsOppositionThreshold;
+        final pullback = scalpMode
+            ? 0.2
+            : regime == 'volatile' || opposingNews
+            ? AdviceConfig.volatileEntryPullbackAtr
+            : AdviceConfig.entryPullbackAtr;
+        final reference = scalpMode ? m15 : h1;
+        final referenceAtr = scalpMode ? _atr(m15) : atr1;
+        final ema21 = _ema(reference, AdviceConfig.emaSlow);
+        final entry = usePlannedEntry
+            ? (buy
+                  ? math.min(
+                      quoteEntry,
+                      math.max(ema21, quoteEntry - referenceAtr * pullback),
+                    )
+                  : math.max(
+                      quoteEntry,
+                      math.min(ema21, quoteEntry + referenceAtr * pullback),
+                    ))
+            : quoteEntry;
+        final swing = buy ? _low(reference) : _high(reference);
+        final structureDistance = buy
+            ? entry - swing + referenceAtr * AdviceConfig.structureBufferAtr
+            : swing - entry + referenceAtr * AdviceConfig.structureBufferAtr;
+        final baseRisk = scalpMode
+            ? [
+                referenceAtr * 1.5,
+                _atr(frames['30m']!) * 0.75,
+                spread * 5,
+              ].reduce(math.max)
+            : useAtrSltp
+            ? [
+                minSl,
+                atr1 * AdviceConfig.slAtrH1,
+                atr4 * AdviceConfig.slAtrH4,
+                structureDistance,
+                spread / AdviceConfig.spreadRiskLimit,
+              ].reduce(math.max)
+            : oldSignal['sl'] is num
+            ? (entry - (oldSignal['sl'] as num).toDouble()).abs()
+            : math.max(minSl, atr1 * AdviceConfig.slAtrH1);
+        final newsImpact =
+            news?.status == 'ok' &&
+            (news!.blackout ||
+                news.articles.any((item) => item.impact == 'high'));
+        final risk =
+            baseRisk *
+                (regime == 'volatile'
+                    ? (scalpMode ? 1.0 : AdviceConfig.volatileStopMultiplier)
+                    : 1.0) +
+            (newsImpact ? referenceAtr * AdviceConfig.newsStopBufferAtr : 0.0);
+        final reward = scalpMode
+            ? risk * 1.5
+            : math.max(minTp, risk * AdviceConfig.minRewardRisk);
+        if (!risk.isFinite || risk <= 0 || entry - side * risk <= 0) {
+          return null;
+        }
+        {
+          double round(double value) =>
+              double.parse(value.toStringAsFixed(quote.digits));
+          final sl = round(entry - side * risk);
+          final tp = round(entry + side * reward);
+          final zoneHalf = referenceAtr * AdviceConfig.entryZoneAtr / 2;
+          return {
+            'mode': scalpMode ? 'SCALPING' : 'REGULER',
+            'direction': direction,
+            'entry': round(entry),
+            'sl': sl,
+            'tp': tp,
+            'entry_zone_low': round(entry - zoneHalf),
+            'entry_zone_high': round(entry + zoneHalf),
+            'rr': (tp - entry).abs() / (entry - sl).abs(),
+            'entry_type': usePlannedEntry ? 'LIMIT' : 'MARKET',
+            'news_effect': newsImpact
+                ? 'Buffer berita pada SL/TP'
+                : 'Berita netral pada level',
+            'risk_scale':
+                news?.status == 'ok' &&
+                    news!.bias.abs() < AdviceConfig.newsOppositionThreshold
+                ? AdviceConfig.singleConfirmationRiskMultiplier
+                : 1.0,
+          };
+        }
+      }
+
+      if (useStructurePlan && usePlannedEntry) {
+        final planned = planner.plan(
+          side: direction,
+          scalping: scalpMode,
+          quote: quote,
+          frames: frames,
+          atr: scalpMode ? _atr(m15) : atr1,
+        );
+        if (planned.levels == null) {
+          levels['direction'] = direction;
+          levels['plan_reason'] = planned.reason;
+          final basic = basicLevels();
+          if (basic != null) {
+            plan = {
+              ...basic,
+              'plan_source': 'ATR',
+              'plan_note': planned.reason,
+            };
+          }
+        } else {
+          levels.addAll({
+            'mode': scalpMode ? 'SCALPING' : 'REGULER',
+            'direction': direction,
+            ...planned.levels!,
+            'news_effect':
+                news?.status == 'ok' &&
+                    (news!.blackout ||
+                        news.articles.any((item) => item.impact == 'high'))
+                ? 'Berita berdampak tinggi · periksa level'
+                : 'Berita netral pada level',
+            'risk_scale':
+                news?.status == 'ok' &&
+                    news!.bias.abs() < AdviceConfig.newsOppositionThreshold
+                ? AdviceConfig.singleConfirmationRiskMultiplier
+                : 1.0,
+          });
+          plan = {...levels, 'plan_source': 'STRUCTURE'};
+        }
+      } else {
+        final basic = basicLevels();
+        if (basic != null) {
+          levels.addAll(basic);
+          plan = {...basic, 'plan_source': 'ATR'};
+        }
       }
     }
     Map<String, Object?> wait(String reason) => {
@@ -267,6 +334,7 @@ class PredictionAdvisor {
             'alignment': alignment,
             'regime': regime,
             'timeframes': mtfViews,
+            'plan': ?plan,
           };
         }
       }
@@ -322,8 +390,81 @@ class PredictionAdvisor {
     if (spread > (AdviceConfig.maxSpread[symbol] ?? 0)) {
       return wait('Spread melebihi batas instrumen; level hanya rencana');
     }
-    if (levels.isEmpty) return wait('Level belum valid');
-    if (scalpMode) {
+    if (levels['entry'] == null) {
+      return wait((levels['plan_reason'] as String?) ?? 'Level belum valid');
+    }
+    final structural = useStructurePlan && usePlannedEntry;
+    if (structural && (scalpMode || usePullbackConfirmation)) {
+      // The plan is only a place to wait. It becomes a signal once a closed
+      // M15 candle has dipped into the zone and closed back out of it in the
+      // trade direction: the level held, and price is leaving it.
+      final last = m15.last;
+      final previous = m15[m15.length - 2];
+      if (now - (last.time + 900) > 900) {
+        return wait('Konfirmasi M15 sudah kedaluwarsa; level hanya rencana');
+      }
+      final planned = (levels['entry'] as num).toDouble();
+      final zoneLow = (levels['entry_zone_low'] as num).toDouble();
+      final zoneHigh = (levels['entry_zone_high'] as num).toDouble();
+      final bounced = side == 1
+          ? last.low <= zoneHigh &&
+                last.high >= zoneLow &&
+                last.close > last.open &&
+                last.close > previous.close &&
+                last.close >= planned
+          : last.high >= zoneLow &&
+                last.low <= zoneHigh &&
+                last.close < last.open &&
+                last.close < previous.close &&
+                last.close <= planned;
+      if (!bounced) {
+        return scalpOrWait(
+          'Menunggu candle M15 memantul dari zona entry; level hanya rencana',
+        );
+      }
+      if (enterOnBounce) {
+        // Enter at the current price instead of hoping for a second visit,
+        // provided the bounce has not already used up the trade.
+        final price = side == 1 ? quote.ask : quote.bid;
+        var sl = (levels['sl'] as num).toDouble();
+        final tp = (levels['tp'] as num).toDouble();
+        final referenceAtr = scalpMode ? _atr(m15) : atr1;
+        // Price may have slipped back toward the stop since the candle
+        // closed; the stop keeps its minimum distance from the real entry.
+        final minimumRisk = math.max(
+          referenceAtr * planner.minRiskAtr,
+          spread * 5,
+        );
+        if ((price - sl) * side < minimumRisk) {
+          sl = double.parse(
+            (price - side * minimumRisk).toStringAsFixed(quote.digits),
+          );
+          levels['sl'] = sl;
+        }
+        final risk = (price - sl) * side;
+        var reward = (tp - price) * side;
+        // A cheaper entry must not turn into a target that is out of reach.
+        final maximumReward = risk * planner.maximumRr(scalpMode);
+        if (reward > maximumReward) {
+          reward = maximumReward;
+          levels['tp'] = double.parse(
+            (price + side * reward).toStringAsFixed(quote.digits),
+          );
+        }
+        if (risk > referenceAtr * planner.maxRiskAtr ||
+            reward / risk < planner.minimumRr(scalpMode)) {
+          return wait(
+            'Harga sudah menjauh dari zona entry; tunggu pullback berikutnya',
+          );
+        }
+        levels['entry'] = double.parse(price.toStringAsFixed(quote.digits));
+        levels['entry_type'] = 'MARKET';
+        levels['entry_basis'] =
+            'Harga pasar setelah pantulan M15 · ${levels['entry_basis']}';
+        levels['rr'] = reward / risk;
+        levels['risk_atr'] = risk / referenceAtr;
+      }
+    } else if (scalpMode) {
       final last = m15.last;
       final previous = m15[m15.length - 2];
       if (directions['15m'] != side ||
@@ -333,7 +474,6 @@ class PredictionAdvisor {
         return wait('Momentum M15 belum mengonfirmasi arah scalping');
       }
     } else if (usePullbackConfirmation) {
-      final m15 = frames['15m']!;
       final last = m15.last;
       final previous = m15[m15.length - 2];
       if (now - (last.time + 900) > 900) {
@@ -368,7 +508,8 @@ class PredictionAdvisor {
         ? math.max(_high(h1), _high(h4))
         : math.min(_low(h1), _low(h4));
     final room = buy ? opposing - entry : entry - opposing;
-    if (!scalpMode && room > 0 && room < reward + spread) {
+    // The structure plan already measured the room to the next zone.
+    if (!structural && !scalpMode && room > 0 && room < reward + spread) {
       return scalpOrWait(
         'Ruang ke struktur berikutnya kurang dari 1:2; level hanya rencana',
       );
@@ -399,11 +540,15 @@ class PredictionAdvisor {
       'alignment': alignment,
       'regime': regime,
       ...levels,
+      'plan': ?plan,
       'setup_score': setupScore,
       'news_bias': news?.bias ?? 0.0,
       'news_status': news?.status ?? 'disabled',
       'timeframes': mtfViews,
-      'detail': scalpMode
+      'detail': structural && (scalpMode || usePullbackConfirmation)
+          ? '${scalpMode ? 'Scalping' : 'Tren H1/H4'}: candle M15 memantul '
+                'dari zona · SL di luar zona · cocokkan harga MT5'
+          : scalpMode
           ? 'Rencana scalping M15/M30 · candle tertutup · harga publik'
           : regime == 'volatile'
           ? usePullbackConfirmation

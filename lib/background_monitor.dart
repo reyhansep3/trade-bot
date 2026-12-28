@@ -11,6 +11,7 @@ import 'mobile_engine.dart';
 import 'news_analysis.dart';
 import 'prediction.dart';
 import 'public_feed.dart';
+import 'signal_tracker.dart';
 
 /// Read-only public analysis for the Android MT5 overlay.
 @pragma('vm:entry-point')
@@ -20,11 +21,13 @@ void backgroundMain() {
   final feed = PublicFeed();
   final predictor = const PredictionAdvisor(
     usePlannedEntry: true,
+    useStructurePlan: true,
     usePullbackConfirmation: true,
     useMtfPrimary: true,
   );
   final scalpPredictor = const PredictionAdvisor(
     usePlannedEntry: true,
+    useStructurePlan: true,
     useMtfPrimary: true,
     scalpMode: true,
   );
@@ -32,12 +35,27 @@ void backgroundMain() {
   final frameCache = <String, Map<String, List<Candle>>>{};
   final frameCacheTime = <String, int>{};
   final liveCandles = <String, LiveCandleSync>{};
+  final tracker = SignalTracker();
+  final store = SignalStore();
+  var trackerReady = !AdviceConfig.useSignalTracking;
+  var trackerSaved = 0;
   var busy = false;
 
   Future<void> refresh() async {
     if (busy) return;
     busy = true;
     try {
+      if (!trackerReady) {
+        // A history that cannot be read is not overwritten: tracking stays
+        // off for this run and the file is left for inspection.
+        try {
+          final saved = await store.load();
+          if (saved != null) tracker.restore(saved);
+          trackerReady = true;
+        } catch (error) {
+          developer.log('$error', name: 'TradingBotTracker');
+        }
+      }
       final scalping =
           await channel.invokeMethod<bool>('scalpingMode') ?? false;
       for (final symbol in ['BTCUSD', 'XAUUSD']) {
@@ -101,6 +119,40 @@ void backgroundMain() {
               'detail': 'Data prediksi tidak tersedia: $error',
             };
           }
+          Map<String, String>? track;
+          if (trackerReady && AdviceConfig.useSignalTracking) {
+            try {
+              final fresh = quote.open && (now - quote.time).abs() <= 30;
+              if (fresh) {
+                tracker.update(
+                  symbol,
+                  quote.bid,
+                  quote.ask,
+                  now,
+                  m15: frames['15m']!,
+                );
+                tracker.observe(prediction, symbol, quote.bid, quote.ask, now);
+              }
+              final mode = scalping ? 'SCALPING' : 'REGULER';
+              final plan = prediction['plan'];
+              track = {
+                'signal': tracker.summary(symbol, mode, 'SIGNAL'),
+                'plan': tracker.summary(
+                  symbol,
+                  mode,
+                  plan is Map && plan['plan_source'] == 'STRUCTURE'
+                      ? 'PLAN_STRUCTURE'
+                      : 'PLAN_ATR',
+                ),
+              };
+              if (tracker.dirty && now - trackerSaved >= 15) {
+                trackerSaved = now;
+                await store.save(tracker);
+              }
+            } catch (error) {
+              developer.log('$error', name: 'TradingBotTracker');
+            }
+          }
           final payload = <String, Object?>{
             'symbol': symbol,
             'state': prediction['state'] ?? 'HOLD',
@@ -119,6 +171,7 @@ void backgroundMain() {
           await channel.invokeMethod<void>('signal', {
             ...payload,
             'prediction': prediction,
+            'track': ?track,
             if (news != null)
               'news': {
                 'status': news.status,

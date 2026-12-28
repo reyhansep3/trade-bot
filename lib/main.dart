@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'background_monitor.dart' as background_monitor;
 import 'mobile_engine.dart';
 import 'overlay_bridge.dart';
+import 'signal_tracker.dart';
 import 'managed_paper.dart';
 
 void main() => runApp(const TradingBotApp());
@@ -94,8 +95,10 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   String symbol = 'BTCUSD';
   String selectedMode = OverlayBridge.supported ? 'mt5_overlay' : 'replay';
   bool overlayActive = false;
-  bool accessibilityEnabled = false;
+  bool overlayAllowed = false;
   String overlaySignal = 'Menunggu data';
+  List<String> trackReport = const [];
+  String? trackJournal;
 
   @override
   void initState() {
@@ -116,18 +119,35 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   Future<void> _refreshOverlayStatus() async {
     if (!OverlayBridge.supported) return;
     try {
-      final enabled = await OverlayBridge.accessibilityEnabled();
+      final allowed = await OverlayBridge.overlayPermission();
       final active = await OverlayBridge.monitoring();
       final signal = active ? await OverlayBridge.signal() : 'Menunggu data';
       if (mounted) {
         setState(() {
-          accessibilityEnabled = enabled;
+          overlayAllowed = allowed;
           overlayActive = active;
           overlaySignal = signal;
         });
       }
     } catch (_) {
       // Android settings can be unavailable while the activity is resuming.
+    }
+    try {
+      // Written by the overlay's background analysis; read-only here.
+      final store = SignalStore();
+      final saved = await store.load();
+      final report = saved == null
+          ? const <String>[]
+          : (SignalTracker()..restore(saved)).report();
+      final path = await store.journalPath();
+      if (mounted) {
+        setState(() {
+          trackReport = report;
+          trackJournal = path;
+        });
+      }
+    } catch (_) {
+      // The record stays as last shown when the file is mid-write.
     }
   }
 
@@ -136,8 +156,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       await engine.start(selectedMode, symbol);
       return;
     }
-    if (!accessibilityEnabled) {
-      await OverlayBridge.openAccessibilitySettings();
+    if (!overlayAllowed) {
+      await OverlayBridge.openOverlaySettings();
+      await _refreshOverlayStatus();
       return;
     }
     try {
@@ -275,10 +296,10 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
               AppColor.amber,
             ),
           ],
-          if (selectedMode == 'mt5_overlay' && !accessibilityEnabled) ...[
+          if (selectedMode == 'mt5_overlay' && !overlayAllowed) ...[
             const SizedBox(height: 10),
             _notice(
-              'Tekan Mulai lalu aktifkan aksesibilitas Trading Bot di pengaturan Android. Setelah kembali, tekan Mulai lagi.',
+              'Tekan Mulai lalu izinkan "Tampilkan di atas aplikasi lain" untuk Trading Bot. Setelah kembali, tekan Mulai lagi.',
               AppColor.amber,
             ),
           ],
@@ -294,9 +315,11 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             ),
           ],
           const SizedBox(height: 8),
-          if (selectedMode == 'mt5_overlay')
-            _overlayGuide()
-          else ...[
+          if (selectedMode == 'mt5_overlay') ...[
+            _overlayGuide(),
+            const SizedBox(height: 16),
+            _trackRecord(),
+          ] else ...[
             ResponsiveLayout(
               mobile: Column(
                 children: [_chart(), const SizedBox(height: 16), _signal()],
@@ -703,18 +726,18 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
         const SizedBox(height: 18),
         _guideStep(
           '01',
-          'Aktifkan pemantauan',
-          'Tekan Mulai, lalu aktifkan aksesibilitas jika diminta.',
+          'Izinkan panel mengambang',
+          'Tekan Mulai, lalu izinkan "Tampilkan di atas aplikasi lain".',
         ),
         _guideStep(
           '02',
-          'Buka chart di MT5',
-          'Pilih BTCUSD atau XAUUSD pada aplikasi MT5.',
+          'Pilih simbol di panel',
+          'Ketuk judul panel untuk berganti BTCUSD atau XAUUSD. Buka MT5 di sampingnya.',
         ),
         _guideStep(
           '03',
-          'Baca saran di chart',
-          'Geser panel untuk melihat Prediksi, Rencana entry, dan Berita.',
+          'Baca saran lalu input manual',
+          'Geser panel untuk Prediksi, Rencana entry, dan Berita. Ketik entry/SL/TP sendiri di MT5.',
           last: true,
         ),
         const Divider(height: 26, color: AppColor.border),
@@ -725,12 +748,39 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             SizedBox(width: 9),
             Expanded(
               child: Text(
-                'Analisis memakai data publik M15/M30/H1/H4. Harga publik bisa berbeda dari MT5; periksa harga broker sebelum entry.',
+                'Panel hanya menampilkan saran dari data publik M15/M30/H1/H4 dan tidak membaca atau mengisi MT5. Harga publik bisa berbeda dari broker; periksa sebelum entry.',
                 style: AppFontStyle.muted,
               ),
             ),
           ],
         ),
+      ],
+    ),
+  );
+
+  Widget _trackRecord() => _panel(
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Rekam jejak saran', style: AppFontStyle.heading),
+        const SizedBox(height: 6),
+        const Text(
+          'Setiap sinyal dan rencana diikuti sampai harga publik menyentuh TP atau SL. R = kelipatan risiko. Buka lagi aplikasi untuk memperbarui.',
+          style: AppFontStyle.muted,
+        ),
+        const SizedBox(height: 12),
+        if (trackReport.isEmpty)
+          const Text(
+            'Belum ada hasil. Jalankan overlay agar saran mulai dicatat.',
+            style: AppFontStyle.muted,
+          ),
+        for (final line in trackReport)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(line, style: AppFontStyle.body),
+          ),
+        if (trackReport.isNotEmpty && trackJournal != null)
+          Text('Detail CSV: $trackJournal', style: AppFontStyle.muted),
       ],
     ),
   );
