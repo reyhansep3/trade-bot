@@ -1,5 +1,48 @@
 # Trading Bot
 
+## Arsitektur: cara kerja bot
+
+![Diagram arsitektur Trading Bot](docs/architecture.png)
+
+Bot ini **hanya memberi saran**. Ia mengambil data pasar publik, menganalisisnya di HP, lalu menampilkan hasilnya di panel mengambang. Ia tidak terhubung ke akun MT5 dan tidak mengirim order; entry, SL, dan TP tetap diketik sendiri.
+
+Jalur utama (mode **Overlay MT5**) berjalan dari kiri ke kanan pada diagram:
+
+1. **Data publik dari internet.** Semua lewat HTTPS tanpa login atau token.
+   - Harga Bid/Ask dari `biquote.io`, diambil tiap 5 detik.
+   - Histori candle tertutup M15, M30, H1, dan H4 dari `biquote.io`, diambil ulang tiap 5 menit.
+   - Berita pasar dan kalender USD dari `biquote.io`, ditambah RSS CoinDesk untuk BTC.
+
+2. **Mesin analisis (Dart, berjalan di latar belakang).** `lib/background_monitor.dart` berputar tiap 5 detik untuk BTCUSD dan XAUUSD.
+   - **Data pasar** (`public_feed.dart`, `live_candle_sync.dart`): mengambil dan memvalidasi harga dan candle, lalu menyusun candle yang masih berjalan dari Bid yang teramati.
+   - **Analisis berita** (`news_analysis.dart`): menilai judul berita menjadi bias −1 sampai +1. Event USD berdampak tinggi membuat jendela larangan entry.
+   - **Prediksi** (`prediction.dart`), lima langkah berurutan:
+     1. Periksa data: harga masih segar, pasar buka, minimal 40 candle tertutup per timeframe.
+     2. Tren per timeframe: EMA 9 terhadap EMA 21, dengan bobot M15 ×1, M30 ×1, H1 ×2, H4 ×3. Mode Scalping hanya memakai M15 dan M30.
+     3. Regime pasar: trending, ranging, atau volatile, dari ATR H1 dan H4.
+     4. Level entry/SL/TP: perencana struktur lebih dulu (`structure_plan.dart`, `price_action.dart`). Bila ditolak, dipakai rencana cadangan pullback ATR/EMA.
+     5. Filter pengaman: blackout berita, sesi trading, berita berlawanan, regime, spread, dan konfirmasi pullback M15.
+
+     Hasilnya **BUY/SELL** bila semua filter lolos, selain itu **HOLD (TUNGGU)**. Rencana entry, SL, TP, RR, dan skor setup selalu disertakan.
+   - **Pelacakan hasil** (`signal_tracker.dart`): mengikuti setiap sinyal dan rencana sampai harga menyentuh TP atau SL, lalu mencatat hasilnya dalam R di HP.
+   - **Pengaturan** (`advice_config.dart`): semua ambang dan saklar fitur ada di satu file.
+
+3. **Sisi Android (Kotlin).**
+   - `SignalService.kt` adalah foreground service dengan notifikasi tetap. Ia menjalankan mesin Dart, menerima setiap harga dan sinyal, menyusun teksnya, dan menyimpan pilihan Reguler/Scalping.
+   - `OverlayController.kt` menggambar panel mengambang dengan izin biasa "Tampilkan di atas aplikasi lain". Halamannya: Prediction, Rencana Entry, Entry Yakin, Berita, dan tersembunyi.
+
+4. **Kamu.** Baca saran di panel yang mengambang di atas chart MT5, lalu ketik entry, SL, dan TP sendiri. Bot tidak membaca layar, akun, atau posisi MT5, dan tidak bisa mengetuk atau mengetik di dalamnya.
+
+Baris bawah diagram adalah layar aplikasi (`lib/main.dart`), tempat memilih salah satu dari tiga mode:
+
+| Mode | Sumber data | Fungsi |
+| --- | --- | --- |
+| **Overlay MT5** | Feed publik `biquote.io` | Jalur utama di atas. Tombol Mulai/Berhenti memeriksa izin overlay lalu menyalakan atau mematikan service lewat `overlay_bridge.dart` dan `MainActivity.kt`. |
+| **Simulasi langsung** (`paper_live`) | Candle spot BTCUSDT Binance, tiap 1 menit | Latihan trade BTCUSD tanpa uang nyata: `mobile_engine.dart` memberi sinyal, `managed_paper.dart` mengatur ukuran posisi dan batas rugi, `paper_store.dart` menyimpan hasilnya di HP. |
+| **Putar ulang** (`replay`) | Candle buatan | Demo saja. Hasilnya bukan performa pasar. |
+
+`lib/broker_advice.dart` dan `lib/realtime_advice.dart` tidak dipakai aplikasi; hanya tes yang merujuknya.
+
 ## Android overlay saat ini
 
 > **Perubahan 27 Desember 2026:** overlay tidak lagi memakai layanan aksesibilitas. Panel sekarang digambar dengan izin biasa **"Tampilkan di atas aplikasi lain"** (SYSTEM_ALERT_WINDOW). Aplikasi tidak lagi membaca layar MT5, tidak mengisi formulir order, dan tidak membaca posisi terbuka. Perubahan ini menghilangkan perilaku yang membuat Google Play Protect menandai aplikasi sebagai berbahaya. Lihat [`docs/SAFE_APP.md`](docs/SAFE_APP.md).
