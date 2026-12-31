@@ -5,17 +5,21 @@ import 'package:trading_bot/advice_config.dart';
 import 'package:trading_bot/mobile_engine.dart';
 import 'package:trading_bot/signal_tracker.dart';
 
-Map<String, Object?> _signal(String state, double entry, double sl, double tp) =>
-    {
-      'state': state,
-      'mode': 'REGULER',
-      'entry': entry,
-      'sl': sl,
-      'tp': tp,
-      'entry_type': 'MARKET',
-      'regime': 'trending',
-      'setup_score': 70,
-    };
+Map<String, Object?> _signal(
+  String state,
+  double entry,
+  double sl,
+  double tp,
+) => {
+  'state': state,
+  'mode': 'REGULER',
+  'entry': entry,
+  'sl': sl,
+  'tp': tp,
+  'entry_type': 'MARKET',
+  'regime': 'trending',
+  'setup_score': 70,
+};
 
 Map<String, Object?> _plan(
   String direction,

@@ -173,11 +173,7 @@ class PriceAction {
     double margin, {
     int recent = 3,
   }) {
-    for (
-      var i = bars.length - 1;
-      i >= math.max(1, bars.length - recent);
-      i--
-    ) {
+    for (var i = bars.length - 1; i >= math.max(1, bars.length - recent); i--) {
       final bar = bars[i];
       // Price has to arrive from the near side: a candle falling through a
       // level from above is not a failed breakout of it.

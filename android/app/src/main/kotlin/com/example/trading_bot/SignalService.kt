@@ -34,6 +34,7 @@ class SignalService : Service() {
     private var flutterEngine: FlutterEngine? = null
     private var isolateStarted = false
     private var overlay: OverlayController? = null
+    private var backgroundChannel: MethodChannel? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,6 +81,7 @@ class SignalService : Service() {
         overlay = OverlayController(
             this,
             onToggleScalping = ::toggleScalping,
+            onRefresh = { backgroundChannel?.invokeMethod("refresh", null) },
             scalping = { scalpingMode },
         ).also { it.setMonitoring(true) }
 
@@ -88,8 +90,9 @@ class SignalService : Service() {
         loader.ensureInitializationComplete(applicationContext, null)
         val engine = FlutterEngine(this)
         flutterEngine = engine
-        MethodChannel(engine.dartExecutor.binaryMessenger, "trading_bot/background")
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "trading_bot/background")
+        backgroundChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "quote" -> {
                         val symbol = call.argument<String>("symbol") ?: ""
@@ -194,7 +197,9 @@ class SignalService : Service() {
         val entryText = if (predictedEntry != null && predictedSl != null &&
             predictedTp != null && rr != null
         ) {
-            sidewaysWarning + "$symbol · $modeLabel · $direction $entryType\n" +
+            sidewaysWarning + "$symbol · $modeLabel" +
+                (if (setupScore != null) " $setupScore%" else "") +
+                " · $direction $entryType\n" +
                 (if (active) "✅ AKTIF · syarat terpenuhi" else "⏳ BELUM YAKIN · tunggu konfirmasi") +
                 (
                     if (zoneLow != null && zoneHigh != null) {
@@ -235,8 +240,10 @@ class SignalService : Service() {
             val high = planNumber("entry_zone_high")
             val fromStructure = plan?.get("plan_source") == "STRUCTURE"
             val note = plan?.get("plan_note")?.toString()
+            val planScore = (plan?.get("score") as? Number)?.toInt()
             (if (regime == "volatile") "⚠ VOLATILE · SL lebar; kecilkan lot\n" else sidewaysWarning) +
-                "$symbol · Rencana $modeLabel · " +
+                "$symbol · Rencana $modeLabel" +
+                (if (planScore != null) " $planScore%" else "") + " · " +
                 "${plan?.get("direction") ?: direction} ${plan?.get("entry_type") ?: "LIMIT"}" +
                 (if (low != null && high != null) {
                     "\nArea ${money(low, digits)}–${money(high, digits)}"
@@ -254,6 +261,7 @@ class SignalService : Service() {
                 }) +
                 (plan?.get("news_effect")?.let { "\n$it" } ?: "") +
                 "\n" + (if (active) "Sinyal aktif · lihat Entry Yakin" else "Skenario saja · bukan sinyal") +
+                (if (planScore != null) "\n$planScore% = skor kualitas rencana, bukan peluang TP" else "") +
                 planTrack +
                 "\nHarga publik · ketik SL/TP sendiri di MT5"
         } else {
@@ -261,6 +269,8 @@ class SignalService : Service() {
                 reason.ifEmpty { "Data harga/candle belum siap" } +
                 "\nLevel muncul setelah data valid"
         }
+
+        val bestText = bestSetupText(symbol, digits, call.argument<Map<String, Any?>>("best"))
 
         val news = call.argument<Map<String, Any?>>("news")
         val newsStatus = news?.get("status")?.toString() ?: "disabled"
@@ -292,7 +302,53 @@ class SignalService : Service() {
         }
 
         latestSignal = "$symbol · $scenarioState · $reason"
-        overlay?.publishSignal(symbol, digits, predictionText, planText, entryText, newsText)
+        overlay?.publishSignal(symbol, digits, predictionText, planText, entryText, bestText, newsText)
+    }
+
+    /** Higher-timeframe confluence area (H1/H4), the same in both modes. */
+    private fun bestSetupText(symbol: String, digits: Int, best: Map<String, Any?>?): String {
+        if (best == null) return "$symbol · Setup Terbaik\nMenunggu candle H1/H4 cukup"
+        fun number(name: String) = (best[name] as? Number)?.toDouble()
+        val trend = best["trend"]?.toString() ?: "SIDEWAYS"
+        val trendScore = number("trend_score") ?: 0.0
+        val trendLine = "Arah besar $trend " +
+            String.format(Locale.US, "%+.0f%%", trendScore * 100)
+        val trendReasons = (best["trend_reasons"] as? List<*>)
+            ?.joinToString(" · ") { it.toString() } ?: ""
+        val entry = number("entry")
+        val sl = number("sl")
+        val tp1 = number("tp1")
+        val tp2 = number("tp2")
+        val low = number("zone_low")
+        val high = number("zone_high")
+        if (entry == null || sl == null || tp1 == null || tp2 == null || low == null || high == null) {
+            return "$symbol · Setup Terbaik\n$trendLine\n$trendReasons\n" +
+                (best["status_text"]?.toString() ?: "Belum ada area")
+        }
+        val status = best["status"]?.toString() ?: "WAITING"
+        val icon = when (status) {
+            "CONFIRMED" -> "✅"
+            "IN_ZONE" -> "🎯"
+            "INVALID" -> "❌"
+            else -> "⏳"
+        }
+        val score = (best["score"] as? Number)?.toInt()
+        val confluence = (best["confluence"] as? List<*>)
+            ?.joinToString(" + ") { it.toString() } ?: ""
+        val rr = number("rr") ?: 0.0
+        val rr1 = number("rr1") ?: 0.0
+        return "$symbol · Setup Terbaik" + (if (score != null) " $score%" else "") +
+            " · ${best["direction"]} LIMIT\n" +
+            "$trendLine\n" +
+            "Area ${money(low, digits)}–${money(high, digits)}\n" +
+            "Konfluensi: $confluence\n" +
+            "Entry ${money(entry, digits)}  SL ${money(sl, digits)}\n" +
+            "TP1 ${money(tp1, digits)} (1:${String.format(Locale.US, "%.1f", rr1)}) · ${best["tp1_basis"]}\n" +
+            "TP2 ${money(tp2, digits)} (1:${String.format(Locale.US, "%.1f", rr)}) · ${best["tp2_basis"]}\n" +
+            "$icon ${best["status_text"]}\n" +
+            (best["news_effect"]?.let { "$it\n" } ?: "") +
+            "Tren: $trendReasons\n" +
+            "H1/H4 · skor konfluensi, bukan peluang · belum di-backtest"
     }
 
     private fun money(value: Double, digits: Int) =

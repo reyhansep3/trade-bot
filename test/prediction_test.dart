@@ -135,6 +135,12 @@ void main() {
     expect(plan['entry'], isA<double>());
     expect(plan['sl'], isA<double>());
     expect(plan['tp'], isA<double>());
+    // The always-on scenario carries a bounded quality score. An ATR
+    // fallback against disagreeing timeframes cannot rate as a good plan.
+    final scenario = plan['plan'] as Map;
+    expect(scenario['plan_source'], 'ATR');
+    expect(scenario['score'], inInclusiveRange(0, 100));
+    expect(scenario['score'], lessThan(70));
   });
 
   test(

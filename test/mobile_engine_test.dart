@@ -26,7 +26,10 @@ void main() {
   });
 
   test('aggregation excludes incomplete timeframe bars', () {
-    final candles = List.generate(16, (i) => Candle(i * 60, 100, 101, 99, 100, 1));
+    final candles = List.generate(
+      16,
+      (i) => Candle(i * 60, 100, 101, 99, 100, 1),
+    );
     expect(aggregate(candles, 15).length, 1);
     expect(aggregate(candles.skip(1).toList(), 15), isEmpty);
   });

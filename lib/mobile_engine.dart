@@ -395,8 +395,10 @@ class MobileEngine extends ChangeNotifier {
   double? get lastPrice => _candles.isEmpty ? null : _candles.last.close;
 
   Future<void> restorePaper() async {
-    if (!AdviceConfig.useDynamicRisk || !AdviceConfig.usePaperPersistence ||
-        mode != 'stopped') return;
+    if (!AdviceConfig.useDynamicRisk ||
+        !AdviceConfig.usePaperPersistence ||
+        mode != 'stopped')
+      return;
     try {
       final saved = await _paperStore.load();
       if (mode != 'stopped') return;
@@ -419,7 +421,8 @@ class MobileEngine extends ChangeNotifier {
       if (AdviceConfig.usePaperPersistence) {
         try {
           final saved = await _paperStore.load();
-          if (saved != null) managed.restore(saved);
+          if (saved != null)
+            managed.restore(saved);
           else {
             managed.riskPerTrade = previousRisk;
             managed.dailyLossLimit = previousDaily;
@@ -482,8 +485,9 @@ class MobileEngine extends ChangeNotifier {
     if (mode != 'paper_live') return;
     try {
       final managedMode = broker is ManagedPaperBroker;
-      var fetched = await market.latest(limit: initial
-          ? (managedMode ? 12000 : 8000) : 1000);
+      var fetched = await market.latest(
+        limit: initial ? (managedMode ? 12000 : 8000) : 1000,
+      );
       if (mode != 'paper_live') return;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       if (managedMode && now - (fetched.last.time + 60) > 120) {
@@ -529,7 +533,8 @@ class MobileEngine extends ChangeNotifier {
     } catch (caught) {
       error = '$caught';
       if (broker is ManagedPaperBroker) {
-        (broker as ManagedPaperBroker).alert = 'Koneksi paper terputus: $caught';
+        (broker as ManagedPaperBroker).alert =
+            'Koneksi paper terputus: $caught';
         _saveManaged();
       } else {
         stop();
@@ -547,7 +552,9 @@ class MobileEngine extends ChangeNotifier {
     signal = model.evaluate(_candles);
     processed++;
     broker.onCandle(candle);
-    final managed = broker is ManagedPaperBroker ? broker as ManagedPaperBroker : null;
+    final managed = broker is ManagedPaperBroker
+        ? broker as ManagedPaperBroker
+        : null;
     if (managed != null && AdviceConfig.usePrediction) {
       final now = candle.time + 60;
       final spread = candle.close * AdviceConfig.paperSpreadRate;
@@ -555,43 +562,62 @@ class MobileEngine extends ChangeNotifier {
         'state': signal.buy ? 'BUY' : 'HOLD',
         'sl': candle.close * 0.997,
       };
-      paperScenario = _predictor.evaluate('BTCUSD',
-          PublicQuote('BTCUSD', candle.close - spread / 2,
-              candle.close + spread / 2, now, true),
-          {'15m': aggregate(_candles, 15),
-           '30m': aggregate(_candles, 30),
-           '1h': aggregate(_candles, 60),
-           '4h': aggregate(_candles, 240)},
-          primary, now, news: _paperNews);
-      developer.log(jsonEncode({
-        'time': now, 'old_signal': primary['state'],
-        'mtf_bias': paperScenario?['bias'],
-        'news_bias': paperScenario?['news_bias'],
-        'regime': paperScenario?['regime'],
-        'timeframes': paperScenario?['timeframes'],
-        'entry': paperScenario?['entry'],
-        'sl': paperScenario?['sl'],
-        'tp': paperScenario?['tp'],
-        'rr': paperScenario?['rr'],
-        'decision': paperScenario?['state'],
-        'reason': paperScenario?['detail'],
-      }), name: 'TradingBotPaperDecision');
+      paperScenario = _predictor.evaluate(
+        'BTCUSD',
+        PublicQuote(
+          'BTCUSD',
+          candle.close - spread / 2,
+          candle.close + spread / 2,
+          now,
+          true,
+        ),
+        {
+          '15m': aggregate(_candles, 15),
+          '30m': aggregate(_candles, 30),
+          '1h': aggregate(_candles, 60),
+          '4h': aggregate(_candles, 240),
+        },
+        primary,
+        now,
+        news: _paperNews,
+      );
+      developer.log(
+        jsonEncode({
+          'time': now,
+          'old_signal': primary['state'],
+          'mtf_bias': paperScenario?['bias'],
+          'news_bias': paperScenario?['news_bias'],
+          'regime': paperScenario?['regime'],
+          'timeframes': paperScenario?['timeframes'],
+          'entry': paperScenario?['entry'],
+          'sl': paperScenario?['sl'],
+          'tp': paperScenario?['tp'],
+          'rr': paperScenario?['rr'],
+          'decision': paperScenario?['state'],
+          'reason': paperScenario?['detail'],
+        }),
+        name: 'TradingBotPaperDecision',
+      );
     }
     if (signal.buy && broker.position == null && processed - _lastEntry >= 30) {
       if (broker is ManagedPaperBroker) {
         final scenario = paperScenario;
         if (!AdviceConfig.usePrediction || scenario?['state'] == 'BUY') {
-          managed!.openManaged(symbol, candle,
-              aggregate(_candles, 60), aggregate(_candles, 240),
-              scenario: AdviceConfig.usePrediction ? scenario : null,
-              riskMultiplier: (scenario?['risk_scale'] as num?)?.toDouble() ?? 1,
-              context: {
-                'old_signal': 'BUY',
-                'mtf_bias': scenario?['bias'] ?? 'disabled',
-                'news_bias': scenario?['news_bias'] ?? 0,
-                'regime': scenario?['regime'] ?? 'disabled',
-                'entry_reason': scenario?['detail'] ?? 'LocalModel BUY',
-              });
+          managed!.openManaged(
+            symbol,
+            candle,
+            aggregate(_candles, 60),
+            aggregate(_candles, 240),
+            scenario: AdviceConfig.usePrediction ? scenario : null,
+            riskMultiplier: (scenario?['risk_scale'] as num?)?.toDouble() ?? 1,
+            context: {
+              'old_signal': 'BUY',
+              'mtf_bias': scenario?['bias'] ?? 'disabled',
+              'news_bias': scenario?['news_bias'] ?? 0,
+              'regime': scenario?['regime'] ?? 'disabled',
+              'entry_reason': scenario?['detail'] ?? 'LocalModel BUY',
+            },
+          );
         }
       } else {
         broker.open(symbol, candle);
@@ -604,10 +630,12 @@ class MobileEngine extends ChangeNotifier {
 
   void _saveManaged() {
     if (AdviceConfig.usePaperPersistence && broker is ManagedPaperBroker) {
-      unawaited(_paperStore.save(broker as ManagedPaperBroker).catchError((caught) {
-        error = 'Jurnal paper gagal disimpan: $caught';
-        notifyListeners();
-      }));
+      unawaited(
+        _paperStore.save(broker as ManagedPaperBroker).catchError((caught) {
+          error = 'Jurnal paper gagal disimpan: $caught';
+          notifyListeners();
+        }),
+      );
     }
   }
 
@@ -615,7 +643,8 @@ class MobileEngine extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     if (broker is! ManagedPaperBroker &&
-        broker.position != null && _candles.isNotEmpty) {
+        broker.position != null &&
+        _candles.isNotEmpty) {
       broker.close(_candles.last, 'SESSION_END');
     }
     _saveManaged();

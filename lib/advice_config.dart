@@ -7,7 +7,8 @@ class AdviceConfig {
   static const useSessionFilter = true;
   static const useBtcQuietHours = false;
   static const useNewsAnalysis = true;
-  static const useDynamicRisk = true; // Paper mode only; overlay has no account.
+  static const useDynamicRisk =
+      true; // Paper mode only; overlay has no account.
   static const useAtrSltp = true;
   static const usePaperTradeManagement = true;
   static const usePaperPersistence = true;

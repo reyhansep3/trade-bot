@@ -291,7 +291,8 @@ class SignalTracker {
   void _bar(TrackedSetup item, Candle bar) {
     final end = bar.time + 900;
     if (item.status == 'PENDING') {
-      if (bar.time - item.created > AdviceConfig.entryPlanValidityMinutes * 60) {
+      if (bar.time - item.created >
+          AdviceConfig.entryPlanValidityMinutes * 60) {
         _expire(item);
         return;
       }

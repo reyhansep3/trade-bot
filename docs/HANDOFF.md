@@ -1,5 +1,25 @@
 # Catatan lanjutan — 21 Desember 2026
 
+## Pembaruan 31 Desember 2026 — halaman Setup Terbaik
+
+Overlay kini punya lima halaman isi: Prediction, Rencana Entry, Entry Yakin, **Setup Terbaik**, Berita (halaman keenam = tersembunyi). `lib/best_setup.dart` (`BestSetupAnalyzer`) berdiri sendiri dan tidak mengubah `prediction.dart`, sehingga backtest lama tidak terpengaruh. Analisisnya memakai H1/H4 dan sama untuk mode Reguler maupun Scalping.
+
+- **Arah besar**: struktur swing H4 (bobot 3) dan H1 (1,5), susunan EMA21/50 H4 (2) dan H1 (1), momentum 20 candle H4 (1), serta bias berita (0,5). Skor ≥ +0,2 berarti BULLISH, ≤ −0,2 BEARISH, selebihnya SIDEWAYS. Saat SIDEWAYS, sisi dengan konfluensi lebih tinggi yang dipilih.
+- **Area**: kandidat level berupa zona S/R H1/H4 (bobot naik sesuai jumlah sentuhan, H4, dan flip R↔S), Fibonacci 38,2/50/61,8/70,5/78,6% dari leg impuls H4 terakhir, EMA50/21 H4, high/low hari sebelumnya, dan angka bulat (BTC 1000, XAU 25). Level dalam jendela max(0,6 ATR H1, 0,25 ATR H4) digabung; tiap jenis alasan dihitung sekali. Area maksimal 6 ATR H4 dari harga dan tidak melewati titik awal leg Fibonacci. Skor konfluensi minimal 2.
+- **SL** 0,3 ATR H4 di luar area (di luar swing terdekat bila ada), risiko minimal 1 ATR H4. **TP1** = ujung leg H4 (retest) atau S/R terdekat; **TP2** = ekstensi Fibonacci 127,2% atau S/R sebelum ekstensi tersebut.
+- **Status**: MENUNGGU (jarak dalam ATR H1), DI AREA, TERKONFIRMASI (candle H1 terakhir memantul dari area), atau INVALID (candle H1 tutup melewati SL).
+- Sisi SELL dihitung sebagai BUY pada grafik yang dicerminkan, jadi kedua sisi memakai satu jalur kode.
+
+Contoh data live 31 Des: BTCUSD BULLISH, BUY di 48.567–49.252 (Support H4 2× + Fib 50% + EMA50/21 H4 + angka bulat), RR TP2 1:5,0. XAUUSD BEARISH, SELL di 3.568–3.579 (Resistance H4 3× + Fib 61,8% + high kemarin), RR 1:3,2. **Belum di-backtest**: skor hanya mengukur konfluensi, bukan peluang. Tes `test/best_setup_test.dart` (3 tes); total 69 tes lulus, `flutter analyze` bersih, APK debug ter-build; belum diuji di perangkat.
+
+## Pembaruan 31 Desember 2026 — tombol Refresh + skor rencana
+
+**Tombol ⟳ Refresh** di atas judul panel overlay (disembunyikan di halaman tersembunyi). Ketukan memanggil metode `refresh` di channel `trading_bot/background`; `background_monitor.dart` membuang cache candle dan berita (`NewsFeed.invalidate`) lalu langsung menjalankan satu siklus, atau tepat sesudah siklus yang sedang berjalan. Ada jeda 5 detik antar ketukan. Tombol menampilkan "Memuat ulang..." sampai sinyal simbol terpilih tiba, paling lama 20 detik.
+
+**Skor rencana 0–100** (`plan['score']` di `prediction.dart`) tampil di halaman Rencana Entry. Ini skor kualitas, bukan peluang TP. Rencana ATR mendapat bobot sumber rendah karena backtest tidak menunjukkan keunggulan.
+
+`flutter analyze` bersih, 66 tes lulus, APK debug ter-build; **belum diuji di perangkat**.
+
 ## Pembaruan 28 Desember 2026 — pelacakan hasil saran + backtest rencana cadangan
 
 **Pelacakan hasil.** `lib/signal_tracker.dart` (baru) mengikuti setiap saran overlay sampai harga publik memutuskannya. Tiga jenis dicatat terpisah per simbol dan mode: `SIGNAL` (BUY/SELL aktif), `PLAN_STRUCTURE`, dan `PLAN_ATR` (skenario halaman Rencana Entry). Satu saran per simbol/mode/jenis diikuti sekaligus, jadi sinyal yang bertahan di layar dihitung sekali. Aturan sama dengan backtest: buy terisi di ask dan ditutup di bid, rencana limit kedaluwarsa setelah 15 menit bila tidak tersentuh (dihitung "tidak terisi"), posisi ditutup di harga pasar setelah 72 jam (`TIMEOUT`). Hasil dalam R. Bila kutipan terputus lebih dari 5 menit (mis. overlay dimatikan), saran dikejar memakai candle M15 tertutup dengan SL didahulukan; bila histori M15 tidak menjangkau, hasilnya `UNKNOWN` dan tidak masuk statistik. `lib/background_monitor.dart` memanggilnya tiap siklus dan menyimpan ke `signal_tracker.json` + jurnal `signal_outcomes.csv` (folder dokumen aplikasi). Ringkasan satu baris tampil di halaman Rencana Entry dan Entry Yakin (`SignalService.kt`), dan kartu **Rekam jejak saran** di layar aplikasi (`main.dart`). Parameter `track*` di `advice_config.dart`. Batasan: harga dicek tiap 5 detik sehingga sumbu singkat di antaranya bisa terlewat; harga publik bukan harga broker; pelacakan hanya berjalan saat overlay aktif. `flutter analyze` bersih, 66 tes lulus, APK debug ter-build; **belum diuji di perangkat**.

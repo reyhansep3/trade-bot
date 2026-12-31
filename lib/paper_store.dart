@@ -11,8 +11,8 @@ class PaperStore {
   final Directory? _directory;
   Future<void> _pending = Future.value();
 
-  Future<Directory> _folder() async => _directory ??
-      await getApplicationDocumentsDirectory();
+  Future<Directory> _folder() async =>
+      _directory ?? await getApplicationDocumentsDirectory();
 
   Future<Map<String, dynamic>?> load() async {
     await _pending;
@@ -31,9 +31,24 @@ class PaperStore {
       final temporary = File('${folder.path}/paper_state.json.tmp');
       await temporary.writeAsString(jsonEncode(snapshot), flush: true);
       await temporary.rename(file.path);
-      const columns = ['entry_time', 'exit_time', 'symbol', 'direction',
-        'entry', 'sl', 'tp', 'size', 'exit', 'pnl', 'reason',
-        'old_signal', 'mtf_bias', 'news_bias', 'regime', 'entry_reason'];
+      const columns = [
+        'entry_time',
+        'exit_time',
+        'symbol',
+        'direction',
+        'entry',
+        'sl',
+        'tp',
+        'size',
+        'exit',
+        'pnl',
+        'reason',
+        'old_signal',
+        'mtf_bias',
+        'news_bias',
+        'regime',
+        'entry_reason',
+      ];
       String csv(Object? value) =>
           '"${(value ?? '').toString().replaceAll('"', '""')}"';
       final journal = StringBuffer('${columns.join(',')}\n');
@@ -41,8 +56,9 @@ class PaperStore {
         if (row is! Map) continue;
         journal.writeln(columns.map((key) => csv(row[key])).join(','));
       }
-      await File('${folder.path}/paper_journal.csv')
-          .writeAsString(journal.toString(), flush: true);
+      await File(
+        '${folder.path}/paper_journal.csv',
+      ).writeAsString(journal.toString(), flush: true);
     });
     return _pending;
   }

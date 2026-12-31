@@ -312,6 +312,38 @@ class PredictionAdvisor {
         }
       }
     }
+    final shown = plan;
+    if (shown != null) {
+      // Descriptive quality of the scenario, 0-100. Like the setup score it
+      // is not a TP probability; it only ranks how many things line up.
+      final planSide = shown['direction'] == 'BUY' ? 1 : -1;
+      final withBias = selectedScore * planSide > 0 ? alignment : 0.0;
+      final spreadLimit = AdviceConfig.maxSpread[symbol] ?? 0;
+      final spreadQuality = spreadLimit <= 0
+          ? 0.0
+          : (1 - spread / spreadLimit).clamp(0.0, 1.0);
+      final regimeQuality = regime == 'trending'
+          ? 1.0
+          : regime == 'volatile'
+          ? 0.6
+          : 0.3;
+      final directionalNews = news?.status == 'ok'
+          ? (0.5 + news!.bias * planSide * 0.5).clamp(0.0, 1.0)
+          : 0.5;
+      final rrQuality = ((shown['rr'] as num).toDouble() / 3).clamp(0.0, 1.0);
+      // The ATR fallback has no demonstrated edge in the backtest.
+      final sourceQuality = shown['plan_source'] == 'STRUCTURE' ? 1.0 : 0.3;
+      final quality =
+          0.40 * withBias +
+          0.15 * spreadQuality +
+          0.15 * regimeQuality +
+          0.10 * directionalNews +
+          0.10 * rrQuality +
+          0.10 * sourceQuality;
+      shown['score'] = (100 * quality * (news?.blackout == true ? 0.5 : 1.0))
+          .round()
+          .clamp(0, 100);
+    }
     Map<String, Object?> wait(String reason) => {
       ...hold(reason, bias: bias),
       'alignment': alignment,

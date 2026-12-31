@@ -31,6 +31,7 @@ import kotlin.math.roundToInt
 class OverlayController(
     private val context: Context,
     private val onToggleScalping: () -> Unit,
+    private val onRefresh: () -> Unit,
     private val scalping: () -> Boolean,
 ) {
     private data class Panels(
@@ -38,6 +39,7 @@ class OverlayController(
         val prediction: String,
         val plan: String,
         val confirmed: String,
+        val best: String,
         val news: String,
     )
 
@@ -54,7 +56,7 @@ class OverlayController(
     private val prefs = context.getSharedPreferences("overlay", Context.MODE_PRIVATE)
 
     /** Index of the collapsed page; the pages before it carry content. */
-    private val HIDDEN = 4
+    private val HIDDEN = 5
 
     private val symbols = listOf("BTCUSD", "XAUUSD")
     private val signals = mutableMapOf<String, Panels>()
@@ -64,6 +66,10 @@ class OverlayController(
     private var page = prefs.getInt("page", 0).coerceIn(0, HIDDEN)
 
     private var overlay: LinearLayout? = null
+    private var refreshView: TextView? = null
+    /** Set while a user-requested refresh waits for fresh data. */
+    private var refreshing = false
+    private var lastRefreshAt = 0L
     private var titleView: TextView? = null
     private var modeView: TextView? = null
     private var bodyView: TextView? = null
@@ -104,9 +110,11 @@ class OverlayController(
         prediction: String,
         plan: String,
         confirmed: String,
+        best: String,
         news: String,
     ) = onMain {
-        signals[key(symbol)] = Panels(digits, prediction, plan, confirmed, news)
+        signals[key(symbol)] = Panels(digits, prediction, plan, confirmed, best, news)
+        if (key(symbol) == selected) refreshing = false
         render()
     }
 
@@ -133,6 +141,23 @@ class OverlayController(
         render()
     }
 
+    private fun requestRefresh() {
+        val now = System.currentTimeMillis()
+        // A short cooldown keeps repeated taps from hammering the public feed.
+        if (refreshing || now - lastRefreshAt < 5_000) return
+        lastRefreshAt = now
+        refreshing = true
+        render()
+        onRefresh()
+        // Never leave the button stuck if the feed does not answer.
+        handler.postDelayed({
+            if (refreshing) {
+                refreshing = false
+                render()
+            }
+        }, 20_000)
+    }
+
     private fun changePage(delta: Int) {
         page = (page + delta + HIDDEN + 1) % (HIDDEN + 1)
         prefs.edit().putInt("page", page).apply()
@@ -142,6 +167,7 @@ class OverlayController(
     private fun removeOverlay() {
         overlay?.let { runCatching { windowManager.removeView(it) } }
         overlay = null
+        refreshView = null
         titleView = null
         modeView = null
         bodyView = null
@@ -155,13 +181,13 @@ class OverlayController(
         }
         if (overlay == null) createOverlay()
 
-        val titles = arrayOf("Prediction", "Rencana Entry", "Entry Yakin", "Berita", "Saran tersembunyi")
+        val titles = arrayOf("Prediction", "Rencana Entry", "Entry Yakin", "Setup Terbaik", "Berita", "Saran tersembunyi")
         val data = signals[selected]
         val quote = quotes[selected]?.takeIf {
             System.currentTimeMillis() / 1000 - it.tickTime in 0..120
         }
         val digits = data?.digits ?: 2
-        val quoteLine = if (data != null && page <= 2) {
+        val quoteLine = if (data != null && page <= 3) {
             if (quote != null) {
                 "Publik Bid ${money(quote.bid, digits)}  Ask ${money(quote.ask, digits)}\n"
             } else {
@@ -174,11 +200,15 @@ class OverlayController(
             0 -> data?.prediction ?: "$selected · memuat prediksi..."
             1 -> data?.plan ?: "$selected · memuat rencana entry..."
             2 -> data?.confirmed ?: "$selected · memuat entry yakin..."
-            3 -> data?.news ?: "Memuat berita..."
+            3 -> data?.best ?: "$selected · memuat setup terbaik..."
+            4 -> data?.news ?: "Memuat berita..."
             else -> ""
         }
 
         titleView?.text = "$selected · ${titles[page]}"
+        refreshView?.text = if (refreshing) "⟳ Memuat ulang..." else "⟳ Refresh"
+        refreshView?.alpha = if (refreshing) 0.55f else 1f
+        refreshView?.visibility = if (page == HIDDEN) View.GONE else View.VISIBLE
         modeView?.text = if (scalping()) {
             "Mode: Scalping (riset) · ketuk untuk Reguler"
         } else {
@@ -239,6 +269,24 @@ class OverlayController(
             isClickable = true
             setOnTouchListener(panelTouch)
         }
+        val refresh = TextView(context).apply {
+            setTextColor(Color.rgb(16, 25, 37))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(72, 213, 164))
+                cornerRadius = dp(10).toFloat()
+            }
+            isClickable = true
+            setOnClickListener { requestRefresh() }
+        }
+        val refreshRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, 0, 0, dp(6))
+            addView(refresh)
+        }
         val title = TextView(context).apply {
             setTextColor(Color.rgb(72, 213, 164))
             textSize = 15f
@@ -256,7 +304,7 @@ class OverlayController(
         val body = TextView(context).apply {
             setTextColor(Color.WHITE)
             textSize = 12.5f
-            maxLines = 16
+            maxLines = 20
             setPadding(0, dp(6), 0, dp(5))
             isClickable = true
             setOnTouchListener(panelTouch)
@@ -268,6 +316,7 @@ class OverlayController(
             isClickable = true
             setOnTouchListener(panelTouch)
         }
+        view.addView(refreshRow)
         view.addView(title)
         view.addView(mode)
         view.addView(body)
@@ -288,6 +337,7 @@ class OverlayController(
         runCatching { windowManager.addView(view, params) }
 
         overlay = view
+        refreshView = refresh
         titleView = title
         modeView = mode
         bodyView = body

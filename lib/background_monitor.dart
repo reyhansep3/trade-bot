@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'advice_config.dart';
+import 'best_setup.dart';
 import 'live_candle_sync.dart';
 import 'mobile_engine.dart';
 import 'news_analysis.dart';
@@ -31,6 +32,7 @@ void backgroundMain() {
     useMtfPrimary: true,
     scalpMode: true,
   );
+  const bestSetup = BestSetupAnalyzer();
   final newsFeed = NewsFeed();
   final frameCache = <String, Map<String, List<Candle>>>{};
   final frameCacheTime = <String, int>{};
@@ -40,6 +42,7 @@ void backgroundMain() {
   var trackerReady = !AdviceConfig.useSignalTracking;
   var trackerSaved = 0;
   var busy = false;
+  var refreshQueued = false;
 
   Future<void> refresh() async {
     if (busy) return;
@@ -119,6 +122,12 @@ void backgroundMain() {
               'detail': 'Data prediksi tidak tersedia: $error',
             };
           }
+          Map<String, Object?>? best;
+          try {
+            best = bestSetup.analyze(symbol, quote, frames, news: news);
+          } catch (error) {
+            developer.log('$error', name: 'TradingBotBestSetup');
+          }
           Map<String, String>? track;
           if (trackerReady && AdviceConfig.useSignalTracking) {
             try {
@@ -172,6 +181,7 @@ void backgroundMain() {
             ...payload,
             'prediction': prediction,
             'track': ?track,
+            'best': ?best,
             if (news != null)
               'news': {
                 'status': news.status,
@@ -217,7 +227,25 @@ void backgroundMain() {
     } finally {
       busy = false;
     }
+    if (refreshQueued) {
+      refreshQueued = false;
+      unawaited(refresh());
+    }
   }
+
+  // The overlay's Refresh button: drop cached candles and news, then run a
+  // cycle now (or right after the one in progress).
+  channel.setMethodCallHandler((call) async {
+    if (call.method != 'refresh') return null;
+    frameCacheTime.clear();
+    newsFeed.invalidate();
+    if (busy) {
+      refreshQueued = true;
+    } else {
+      unawaited(refresh());
+    }
+    return null;
+  });
 
   unawaited(refresh());
   Timer.periodic(const Duration(seconds: 5), (_) => unawaited(refresh()));
