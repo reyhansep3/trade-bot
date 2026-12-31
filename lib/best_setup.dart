@@ -17,7 +17,29 @@ import 'public_feed.dart';
 /// Everything is computed on closed candles. The result is a description of
 /// the chart, not a probability: it has not been backtested.
 class BestSetupAnalyzer {
-  const BestSetupAnalyzer();
+  const BestSetupAnalyzer({
+    this.trendThreshold = 0.2,
+    this.maxDistanceAtrH4 = 6,
+    this.minConfluence = 2,
+    this.stopBufferAtrH4 = 0.3,
+    this.minRiskAtrH4 = 1.0,
+    this.extension = 0.272,
+  });
+
+  /// |trend score| at or above this reads BULLISH/BEARISH, else SIDEWAYS.
+  final double trendThreshold;
+
+  /// Areas further than this from price are ignored.
+  final double maxDistanceAtrH4;
+
+  /// Smallest summed confluence weight that counts as an area.
+  final double minConfluence;
+
+  /// Stop distance beyond the area, and the smallest risk allowed.
+  final double stopBufferAtrH4, minRiskAtrH4;
+
+  /// Fibonacci extension of the H4 leg used for TP2 (0.272 = 127.2%).
+  final double extension;
 
   // (retracement, weight). The 61.8–70.5% "golden pocket" counts most.
   static const _fibLevels = <(double, double)>[
@@ -46,9 +68,9 @@ class BestSetupAnalyzer {
 
     final trend = _trend(h1, h4, atrH1, atrH4, news);
     final score = trend.score;
-    final label = score >= 0.2
+    final label = score >= trendThreshold
         ? 'BULLISH'
-        : score <= -0.2
+        : score <= -trendThreshold
         ? 'BEARISH'
         : 'SIDEWAYS';
 
@@ -307,7 +329,7 @@ class BestSetupAnalyzer {
       final below = (price / step).floor() * step;
       for (var k = 0; k < 6; k++) {
         final level = below - k * step;
-        if (price - level > atrH4 * 6) break;
+        if (price - level > atrH4 * maxDistanceAtrH4) break;
         if (level < price) {
           levels.add(_Level(level, level, 0.5, 'Angka bulat', 'round'));
         }
@@ -339,7 +361,8 @@ class BestSetupAnalyzer {
       final low = members.map((level) => level.low).reduce(math.min);
       final high = members.map((level) => level.high).reduce(math.max);
       final distance = (price - high) / atrH4;
-      if (distance > 6) continue; // Too far to be "the market now".
+      if (distance > maxDistanceAtrH4)
+        continue; // Too far to be "the market now".
       if (fibLow != null && low < fibLow) continue; // Below the leg's origin.
       // Prefer the stronger area; among equals, the one closer to price.
       final ranked = score - math.max(0, distance - 2) * 0.25;
@@ -351,7 +374,7 @@ class BestSetupAnalyzer {
         ]);
       }
     }
-    if (best == null || best.score < 2) return null;
+    if (best == null || best.score < minConfluence) return null;
 
     var zoneLow = best.low;
     var zoneHigh = best.high;
@@ -365,7 +388,7 @@ class BestSetupAnalyzer {
 
     // Stop under the area on the H4 scale; if a turning point sits just
     // below, go under it too.
-    var sl = zoneLow - atrH4 * 0.3;
+    var sl = zoneLow - atrH4 * stopBufferAtrH4;
     for (final pivot in pivots) {
       if (!pivot.isHigh &&
           pivot.price < zoneLow &&
@@ -373,7 +396,7 @@ class BestSetupAnalyzer {
         sl = math.min(sl, pivot.price - atrH4 * 0.1);
       }
     }
-    if (entry - sl < atrH4) sl = entry - atrH4;
+    if (entry - sl < atrH4 * minRiskAtrH4) sl = entry - atrH4 * minRiskAtrH4;
 
     // Targets: the high of the leg (or nearest resistance above price), then
     // the 127.2% extension or the next resistance zone beyond it.
@@ -397,7 +420,7 @@ class BestSetupAnalyzer {
     String tp2Basis;
     final beyond = resistances.where((level) => level > tp1 + atrH1 * 0.5);
     if (fibHigh != null && fibLow != null) {
-      tp2 = fibHigh + (fibHigh - fibLow) * 0.272;
+      tp2 = fibHigh + (fibHigh - fibLow) * extension;
       tp2Basis = 'Fib ekstensi 127,2%';
       if (beyond.isNotEmpty && beyond.first < tp2) {
         tp2 = beyond.first;

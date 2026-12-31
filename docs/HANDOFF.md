@@ -1,8 +1,42 @@
 # Catatan lanjutan — 21 Desember 2026
 
+## Ringkasan sesi 31 Desember 2026 — baca ini dulu
+
+Rincian per fitur ada di bagian bertanggal 31 Desember di bawah.
+
+**Yang dikerjakan**
+1. **Tombol ⟳ Refresh** di atas judul panel overlay. Tombol ini membuang cache candle dan berita, lalu langsung menghitung ulang (jeda 5 detik antar ketukan).
+2. **Skor rencana 0–100** di halaman Entry (kualitas rencana, bukan peluang TP).
+3. **Halaman Setup Terbaik** (`lib/best_setup.dart`): arah tren besar H1/H4 dan area entry dengan konfluensi terbanyak (S/R, Fibonacci, EMA H4, high/low kemarin, angka bulat), dengan SL dan TP1/TP2.
+4. **Rencana Entry + Entry Yakin digabung** menjadi satu halaman **Entry** (✅ AKTIF / ⏳ SKENARIO + "Syarat yakin"). Urutan halaman overlay sekarang: Prediction → Entry → Setup Terbaik → Berita → tersembunyi.
+5. **Backtest Setup Terbaik**: data pendek (±41 hari) hanya 4–14 trade, belum bisa disimpulkan. Data panjang (±2,5 tahun H1, BTCUSDT dan PAXGUSDT) **tidak menunjukkan keunggulan**. Filter tren searah ≥ 0,4 bagus di data pengembangan tetapi gagal di data uji 2026 (emas −13,4R, BTC +2,6R), sehingga tidak dipasang.
+
+**Status**
+- `flutter analyze` bersih, 69 tes lulus, APK release ter-build di `build/app/outputs/flutter-apk/app-release.apk`.
+- **Belum diuji di HP**: tombol Refresh, halaman Entry gabungan, dan Setup Terbaik belum pernah dilihat di perangkat (tidak ada HP terhubung, `adb` tidak terpasang di Mac ini).
+- **Belum di-commit.** Nama commit yang disiapkan: `feat : add best setup page with long backtest, merge entry pages, add overlay refresh and plan score`.
+- Data uji 2026 untuk Setup Terbaik **sudah terpakai**. Jangan dipakai lagi untuk menyetel aturan.
+
+**Langkah berikutnya yang diusulkan (belum disetujui pengguna)**
+- Uji APK di HP: tombol Refresh, halaman Entry, teks Setup Terbaik (panel maksimal 20 baris; cek apakah terpotong).
+- Tambahkan Setup Terbaik ke `signal_tracker.dart` supaya rekam jejaknya tercatat ke depan. Ini satu-satunya uji jujur yang tersisa.
+- Permintaan bot otomatis (Start/Stop, order MT5) masih belum dikerjakan; lihat bagian di bawah.
+
+## Pembaruan 31 Desember 2026 — backtest Setup Terbaik data panjang
+
+Data H1 ±2,5 tahun (BTCUSDT, PAXGUSDT sebagai proxy emas) diambil dari `data-api.binance.vision` ke `backend/data/*_1h_long.csv` (tidak masuk git; api.binance.com tertolak dari jaringan ini). `tool/best_setup_long_backtest_test.dart` memakai 60% awal sebagai data pengembangan dan 40% akhir (2026) sebagai data uji. Filter "tren searah ≥ 0,4" tampak bagus di data pengembangan (+22R emas, +32R BTC) tetapi **gagal di data uji** (emas −13,4R, BTC +2,6R). **Tidak ada keunggulan**; filter tidak dipasang. `BestSetupAnalyzer` kini punya parameter opsional (`trendThreshold`, `maxDistanceAtrH4`, `minConfluence`, `stopBufferAtrH4`, `minRiskAtrH4`, `extension`); nilai bawaannya sama dengan perilaku sebelumnya. Label panel: "Backtest 2,5 th: belum ada keunggulan". Data uji 2026 sudah terpakai: jangan dipakai lagi untuk menyetel aturan. Rincian di [`BEST_SETUP_BACKTEST.md`](BEST_SETUP_BACKTEST.md).
+
+## Pembaruan 31 Desember 2026 — backtest Setup Terbaik
+
+`tool/best_setup_backtest_test.dart`, hasil di [`BEST_SETUP_BACKTEST.md`](BEST_SETUP_BACKTEST.md). Ringkas: **belum bisa disimpulkan**, karena hanya 4–14 trade per kombinasi dalam ±41 hari data proxy. Lebih dari 94% waktu status MENUNGGU. TP1 cenderung lebih baik daripada TP2. Skor ≥80 tidak lebih baik daripada skor <80. Panel kini berlabel "Backtest: sampel kecil, belum terbukti". Perlu histori H1/H4 yang jauh lebih panjang.
+
+## Pembaruan 31 Desember 2026 — Rencana Entry + Entry Yakin digabung
+
+Overlay kini punya empat halaman isi: Prediction, **Entry**, Setup Terbaik, Berita (halaman kelima = tersembunyi). Halaman Entry menampilkan teks Entry Yakin lama (✅ AKTIF) ketika state BUY/SELL; selain itu ia menampilkan skenario Rencana Entry dengan label ⏳ SKENARIO, baris "Syarat yakin: …" (`plan_reason`, atau `detail` bila kosong), serta kedua baris rekam jejak (rencana dan sinyal). Hanya `SignalService.kt` dan `OverlayController.kt` yang berubah; Dart, kunci payload, dan pelacakan tidak berubah.
+
 ## Pembaruan 31 Desember 2026 — halaman Setup Terbaik
 
-Overlay kini punya lima halaman isi: Prediction, Rencana Entry, Entry Yakin, **Setup Terbaik**, Berita (halaman keenam = tersembunyi). `lib/best_setup.dart` (`BestSetupAnalyzer`) berdiri sendiri dan tidak mengubah `prediction.dart`, sehingga backtest lama tidak terpengaruh. Analisisnya memakai H1/H4 dan sama untuk mode Reguler maupun Scalping.
+Halaman **Setup Terbaik** ditambahkan ke overlay (sesudah halaman Entry). `lib/best_setup.dart` (`BestSetupAnalyzer`) berdiri sendiri dan tidak mengubah `prediction.dart`, sehingga backtest lama tidak terpengaruh. Analisisnya memakai H1/H4 dan sama untuk mode Reguler maupun Scalping.
 
 - **Arah besar**: struktur swing H4 (bobot 3) dan H1 (1,5), susunan EMA21/50 H4 (2) dan H1 (1), momentum 20 candle H4 (1), serta bias berita (0,5). Skor ≥ +0,2 berarti BULLISH, ≤ −0,2 BEARISH, selebihnya SIDEWAYS. Saat SIDEWAYS, sisi dengan konfluensi lebih tinggi yang dipilih.
 - **Area**: kandidat level berupa zona S/R H1/H4 (bobot naik sesuai jumlah sentuhan, H4, dan flip R↔S), Fibonacci 38,2/50/61,8/70,5/78,6% dari leg impuls H4 terakhir, EMA50/21 H4, high/low hari sebelumnya, dan angka bulat (BTC 1000, XAU 25). Level dalam jendela max(0,6 ATR H1, 0,25 ATR H4) digabung; tiap jenis alasan dihitung sekali. Area maksimal 6 ATR H4 dari harga dan tidak melewati titik awal leg Fibonacci. Skor konfluensi minimal 2.
@@ -62,16 +96,18 @@ Baca [`../NOTES.md`](../NOTES.md) untuk fitur, file yang berubah, konfigurasi, h
 
 ## Kondisi terakhir
 
+*Diperbarui 31 Desember 2026.*
+
 - APK Android terbaru: `build/app/outputs/flutter-apk/app-release.apk`. Logo dari pengguna sudah menjadi launcher icon Android/iOS dan tampil di header aplikasi.
-- Home Android langsung memilih MT5 Overlay dan menampilkan tombol **Mulai** besar. Mode paper/replay tetap tersedia. Tampilan terbaru diperiksa di emulator; pratinjau ada di `docs/android-home.png`.
-- Overlay MT5 memiliki halaman sama lebar **Prediction**, **Rencana Entry**, dan **Berita**. Geser kiri/kanan untuk berpindah; halaman keempat **Saran tersembunyi** mengecilkan panel dan bisa digeser kembali. Panel hanya muncul di chart MT5 BTCUSD/XAUUSD yang dikenali.
-- Rencana Entry menampilkan area entry, SL, TP, dan RR, termasuk ketika pasar volatil. Saat status TUNGGU/HOLD, level tersebut hanya skenario. Berita memengaruhi filter dan buffer level; blackout event USD menahan entry.
-- `flutter analyze`, `flutter test`, backtest proxy overlay, tujuh tes backend Python, dan `flutter build apk --release` lulus. Android debug build juga lulus setelah perubahan overlay. Build iOS tanpa codesign lulus pada tahap sebelumnya.
-- Overlay terbaru belum diuji secara visual di atas MT5 nyata karena tidak ada HP/MT5 yang terhubung. Belum ada hasil paper/demo prospektif atau bukti strategi menguntungkan. Harga feed publik dapat berbeda dari broker.
+- Home Android langsung memilih MT5 Overlay dan menampilkan tombol **Mulai** besar. Mode paper/replay tetap tersedia. Pratinjau ada di `docs/android-home.png`.
+- Overlay memakai izin "Tampilkan di atas aplikasi lain" (tanpa aksesibilitas, lihat [`SAFE_APP.md`](SAFE_APP.md)). Halamannya **Prediction**, **Entry**, **Setup Terbaik**, **Berita**, dan **Saran tersembunyi**. Geser kiri/kanan untuk berpindah, ketuk judul untuk berganti BTCUSD/XAUUSD, ketuk baris mode untuk Reguler/Scalping, dan ketuk **⟳ Refresh** untuk mengambil ulang data.
+- Halaman Entry selalu menampilkan area entry, SL, TP, dan RR selama data valid. Statusnya ⏳ SKENARIO, dan menjadi ✅ AKTIF hanya bila semua syarat ketat terpenuhi. Berita memengaruhi filter dan buffer level; blackout event USD menahan entry.
+- Belum ada strategi yang terbukti menguntungkan. Backtest struktur Scalping negatif, rencana cadangan ATR tanpa keunggulan, Setup Terbaik tanpa keunggulan pada 2,5 tahun data. Harga feed publik dapat berbeda dari broker.
+- Overlay terbaru belum diuji secara visual di atas MT5 nyata.
 
 ## Cara mencoba
 
-Pasang APK, buka Trading Bot, pilih `mt5_overlay`, tekan **Mulai**, aktifkan aksesibilitas Trading Bot jika diminta, lalu buka chart BTCUSDm atau XAUUSDm di MT5. Geser panel untuk membaca ketiga halaman atau menyembunyikannya. Aplikasi memberi saran saja dan tidak mengirim order ke MT5.
+Pasang APK, buka Trading Bot, pilih `mt5_overlay`, tekan **Mulai**, izinkan "Tampilkan di atas aplikasi lain" bila diminta, lalu buka MT5. Ketuk judul panel untuk memilih simbol yang sama dengan chart, lalu geser panel untuk membaca halamannya atau menyembunyikannya. Aplikasi hanya memberi saran dan tidak mengirim order ke MT5.
 
 ## Progres 20 Desember 2026
 

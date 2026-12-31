@@ -222,7 +222,7 @@ class SignalService : Service() {
             sidewaysWarning + "$symbol · $modeLabel\n⏳ BELUM ADA ENTRY YAKIN\n" +
                 (planReason ?: reason.ifEmpty { "Data harga/candle belum siap" }) +
                 signalTrack +
-                "\nLihat halaman Rencana Entry untuk skenario"
+                "\nSkenario muncul saat data valid"
         }
 
         // Always-on scenario: structure levels when the chart offers them,
@@ -260,9 +260,10 @@ class SignalService : Service() {
                         (if (note != null) "\nStruktur: $note" else "")
                 }) +
                 (plan?.get("news_effect")?.let { "\n$it" } ?: "") +
-                "\n" + (if (active) "Sinyal aktif · lihat Entry Yakin" else "Skenario saja · bukan sinyal") +
+                "\n⏳ SKENARIO · belum yakin, bukan sinyal" +
+                "\nSyarat yakin: " + (planReason ?: reason).ifEmpty { "tunggu konfirmasi" } +
                 (if (planScore != null) "\n$planScore% = skor kualitas rencana, bukan peluang TP" else "") +
-                planTrack +
+                planTrack + signalTrack +
                 "\nHarga publik · ketik SL/TP sendiri di MT5"
         } else {
             "$symbol · Rencana $modeLabel\n" +
@@ -302,7 +303,10 @@ class SignalService : Service() {
         }
 
         latestSignal = "$symbol · $scenarioState · $reason"
-        overlay?.publishSignal(symbol, digits, predictionText, planText, entryText, bestText, newsText)
+        // One Entry page: the confirmed signal once every strict condition holds,
+        // otherwise the always-on scenario with what is still missing.
+        val entryPage = if (active && predictedEntry != null) entryText else planText
+        overlay?.publishSignal(symbol, digits, predictionText, entryPage, bestText, newsText)
     }
 
     /** Higher-timeframe confluence area (H1/H4), the same in both modes. */
@@ -348,7 +352,7 @@ class SignalService : Service() {
             "$icon ${best["status_text"]}\n" +
             (best["news_effect"]?.let { "$it\n" } ?: "") +
             "Tren: $trendReasons\n" +
-            "H1/H4 · skor konfluensi, bukan peluang · belum di-backtest"
+            "H1/H4 · skor konfluensi, bukan peluang\nBacktest 2,5 th: belum ada keunggulan"
     }
 
     private fun money(value: Double, digits: Int) =

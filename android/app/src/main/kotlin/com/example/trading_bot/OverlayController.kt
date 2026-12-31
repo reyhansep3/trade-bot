@@ -37,8 +37,7 @@ class OverlayController(
     private data class Panels(
         val digits: Int,
         val prediction: String,
-        val plan: String,
-        val confirmed: String,
+        val entry: String,
         val best: String,
         val news: String,
     )
@@ -56,7 +55,7 @@ class OverlayController(
     private val prefs = context.getSharedPreferences("overlay", Context.MODE_PRIVATE)
 
     /** Index of the collapsed page; the pages before it carry content. */
-    private val HIDDEN = 5
+    private val HIDDEN = 4
 
     private val symbols = listOf("BTCUSD", "XAUUSD")
     private val signals = mutableMapOf<String, Panels>()
@@ -108,12 +107,11 @@ class OverlayController(
         symbol: String,
         digits: Int,
         prediction: String,
-        plan: String,
-        confirmed: String,
+        entry: String,
         best: String,
         news: String,
     ) = onMain {
-        signals[key(symbol)] = Panels(digits, prediction, plan, confirmed, best, news)
+        signals[key(symbol)] = Panels(digits, prediction, entry, best, news)
         if (key(symbol) == selected) refreshing = false
         render()
     }
@@ -181,13 +179,13 @@ class OverlayController(
         }
         if (overlay == null) createOverlay()
 
-        val titles = arrayOf("Prediction", "Rencana Entry", "Entry Yakin", "Setup Terbaik", "Berita", "Saran tersembunyi")
+        val titles = arrayOf("Prediction", "Entry", "Setup Terbaik", "Berita", "Saran tersembunyi")
         val data = signals[selected]
         val quote = quotes[selected]?.takeIf {
             System.currentTimeMillis() / 1000 - it.tickTime in 0..120
         }
         val digits = data?.digits ?: 2
-        val quoteLine = if (data != null && page <= 3) {
+        val quoteLine = if (data != null && page <= 2) {
             if (quote != null) {
                 "Publik Bid ${money(quote.bid, digits)}  Ask ${money(quote.ask, digits)}\n"
             } else {
@@ -198,10 +196,9 @@ class OverlayController(
         }
         val content = when (page) {
             0 -> data?.prediction ?: "$selected · memuat prediksi..."
-            1 -> data?.plan ?: "$selected · memuat rencana entry..."
-            2 -> data?.confirmed ?: "$selected · memuat entry yakin..."
-            3 -> data?.best ?: "$selected · memuat setup terbaik..."
-            4 -> data?.news ?: "Memuat berita..."
+            1 -> data?.entry ?: "$selected · memuat entry..."
+            2 -> data?.best ?: "$selected · memuat setup terbaik..."
+            3 -> data?.news ?: "Memuat berita..."
             else -> ""
         }
 

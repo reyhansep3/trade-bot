@@ -2,6 +2,18 @@
 
 Catatan kondisi dan langkah untuk sesi berikutnya: [HANDOFF.md](HANDOFF.md).
 
+## 31 Desember 2026
+
+- [x] Tombol ⟳ Refresh di overlay (ambil ulang candle + berita sekarang).
+- [x] Skor kualitas rencana 0–100 di halaman Entry.
+- [x] Halaman Setup Terbaik: tren besar H1/H4 + area konfluensi (S/R, Fibonacci, EMA H4, high/low kemarin, angka bulat), SL, TP1/TP2.
+- [x] Rencana Entry dan Entry Yakin digabung menjadi halaman Entry.
+- [x] Backtest Setup Terbaik pada data pendek dan data H1 ±2,5 tahun: tidak ada keunggulan; filter tren gagal di data uji 2026 ([BEST_SETUP_BACKTEST.md](BEST_SETUP_BACKTEST.md)).
+- [x] `flutter analyze`, 69 tes, APK release.
+- [ ] Uji tampilan baru di HP di atas MT5.
+- [ ] Commit perubahan hari ini.
+- [ ] (Usulan) Lacak hasil Setup Terbaik secara prospektif di `signal_tracker.dart`.
+
 - [x] Switched Android MT5 overlay to public BTCUSD/XAUUSD Bid/Ask and M5/H1 candles, with no feed URL, token, account login, or desktop backend.
 - [x] Added deterministic trend/ATR entry, SL, and TP recommendations with HOLD on stale or invalid data. Tested live public quote and candle endpoints; provider prices are not Exness BTCUSDm/XAUUSDm prices.
 - [x] Flutter analyze and tests pass; release APK built and installed on the connected Samsung phone.

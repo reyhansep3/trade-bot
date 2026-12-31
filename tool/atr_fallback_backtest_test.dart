@@ -279,7 +279,12 @@ class _Account {
 
   /// The plan computed at this candle's open becomes the resting order; the
   /// rest of the candle can already fill it.
-  void place(Map<dynamic, dynamic> plan, Candle bar, double atr, String regime) {
+  void place(
+    Map<dynamic, dynamic> plan,
+    Candle bar,
+    double atr,
+    String regime,
+  ) {
     shown++;
     if (position != null) return;
     final entry = (plan['entry'] as num).toDouble();
@@ -301,7 +306,9 @@ class _Account {
       if (age > AdviceConfig.entryPlanValidityMinutes * 60) {
         pending = null;
       } else if (age >= 0 &&
-          (plan.buy ? bar.low + spread <= plan.entry : bar.high >= plan.entry)) {
+          (plan.buy
+              ? bar.low + spread <= plan.entry
+              : bar.high >= plan.entry)) {
         final risk = (plan.entry - plan.sl).abs();
         position = _Position(plan, bar.time, equity * 0.01 / risk, risk);
         rrSum += (plan.tp - plan.entry).abs() / risk;
@@ -336,8 +343,7 @@ class _Account {
 
   void _close(double price, int time) {
     final p = position!;
-    final move =
-        (price - p.plan.entry) * (p.plan.buy ? 1 : -1) - slippage * 2;
+    final move = (price - p.plan.entry) * (p.plan.buy ? 1 : -1) - slippage * 2;
     final pnl = move * p.quantity;
     final r = move / p.risk;
     equity += pnl;
