@@ -1,3 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="auto_trade_description">Trading Bot Auto membaca layar aplikasi MT5 dan menekan tombol order di MT5 atas nama Anda, hanya setelah Anda menekan tombol ▶ di atas MT5. Layanan ini hanya bekerja pada aplikasi MT5 (net.metaquotes.metatrader5), hanya pada akun demo, dan tidak membaca aplikasi lain. Matikan kapan saja di Pengaturan Aksesibilitas.</string>
 </resources>

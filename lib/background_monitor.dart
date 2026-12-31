@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'advice_config.dart';
+import 'auto_trader.dart';
 import 'best_setup.dart';
 import 'live_candle_sync.dart';
 import 'mobile_engine.dart';
@@ -43,6 +44,64 @@ void backgroundMain() {
   var trackerSaved = 0;
   var busy = false;
   var refreshQueued = false;
+  final trader = AutoTrader();
+  final traderStore = AutoTraderStore();
+  var traderReady = false;
+  var botWasRunning = false;
+  PublicQuote? botQuote;
+
+  Future<void> saveTrader() async {
+    if (!trader.dirty) return;
+    try {
+      await traderStore.save(trader);
+    } catch (error) {
+      developer.log('$error', name: 'TradingBotAuto');
+    }
+  }
+
+  /// One bot cycle for the bot's symbol, after its prediction is computed.
+  Future<void> runBot(
+    PublicQuote quote,
+    Map<String, Object?> prediction,
+    NewsAssessment? news,
+    int now,
+  ) async {
+    final state = await channel.invokeMapMethod<String, Object?>('botState');
+    if (state == null || state['enabled'] != true) return;
+    if (!traderReady) {
+      try {
+        final saved = await traderStore.load();
+        if (saved != null) trader.restore(saved);
+      } catch (error) {
+        developer.log('$error', name: 'TradingBotAuto');
+      }
+      traderReady = true;
+    }
+    final running = state['running'] == true;
+    // Pressing ▶ again after a safety stop is the user's acknowledgement.
+    if (running && !botWasRunning) trader.resetHalt();
+    botWasRunning = running;
+    botQuote = quote;
+    final wasHalted = trader.halted;
+    final action = trader.decide(
+      running: running,
+      prediction: prediction,
+      quote: quote,
+      now: now,
+      newsBlackout: news?.blackout ?? false,
+    );
+    if (action != null) {
+      await channel.invokeMethod<void>('botAction', {
+        ...action.toMap(trader.config.symbol),
+        'refPrice': (quote.bid + quote.ask) / 2,
+      });
+    }
+    if (trader.halted != null && trader.halted != wasHalted) {
+      await channel.invokeMethod<void>('botHalt', {'reason': trader.halted});
+    }
+    await channel.invokeMethod<void>('botStatus', trader.summary(now));
+    await saveTrader();
+  }
 
   Future<void> refresh() async {
     if (busy) return;
@@ -121,6 +180,13 @@ void backgroundMain() {
               'state': 'HOLD',
               'detail': 'Data prediksi tidak tersedia: $error',
             };
+          }
+          if (symbol == trader.config.symbol) {
+            try {
+              await runBot(quote, prediction, news, now);
+            } catch (error) {
+              developer.log('$error', name: 'TradingBotAuto');
+            }
           }
           Map<String, Object?>? best;
           try {
@@ -236,6 +302,40 @@ void backgroundMain() {
   // The overlay's Refresh button: drop cached candles and news, then run a
   // cycle now (or right after the one in progress).
   channel.setMethodCallHandler((call) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (call.method == 'botResult') {
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      final id = args['id'] as String? ?? '';
+      final quote = botQuote;
+      if (args['ok'] == true && quote != null) {
+        trader.confirm(
+          id,
+          quote,
+          now,
+          brokerPrice: (args['price'] as num?)?.toDouble(),
+        );
+      } else if (args['skipped'] == true) {
+        trader.skip(id, args['error']?.toString() ?? 'MT5 tidak siap');
+      } else {
+        trader.fail(id, args['error']?.toString() ?? 'tidak diketahui');
+        if (trader.halted != null) {
+          await channel.invokeMethod<void>('botHalt', {
+            'reason': trader.halted,
+          });
+        }
+      }
+      await channel.invokeMethod<void>('botStatus', trader.summary(now));
+      await saveTrader();
+      return null;
+    }
+    if (call.method == 'botPositions') {
+      final quote = botQuote;
+      if (call.arguments == 0 && quote != null) {
+        trader.positionGone(quote, now);
+        await saveTrader();
+      }
+      return null;
+    }
     if (call.method != 'refresh') return null;
     frameCacheTime.clear();
     newsFeed.invalidate();

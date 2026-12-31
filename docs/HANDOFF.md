@@ -1,5 +1,16 @@
 # Catatan lanjutan — 21 Desember 2026
 
+## Pembaruan 31 Desember 2026 (sore) — Auto Bot (trading otomatis, akun demo)
+
+Pengguna memilih jalur **auto-tap MT5 HP lewat aksesibilitas** (sudah diberi tahu risikonya: Play Protect pernah menandai aplikasi, label MT5 bisa berubah) dan **hanya akun demo**.
+
+- Menu baru **Auto Bot** di layar utama (`mt5_autobot`). Mulai → izin overlay + aksesibilitas "Trading Bot Auto" + dialog risiko → tombol mengambang **▶/■** di atas MT5. Tekan ▶ = mulai, ■ = berhenti (posisi terbuka tetap dijaga SL/TP broker). **Tekan lama ▶** = uji formulir: mengisi order BUY tanpa mengirim, lalu menyimpan rekaman layar MT5 (bisa dilihat/disalin di aplikasi: "Lihat rekaman layar MT5").
+- `lib/auto_trader.dart` (`AutoTrader`): keputusan murni Dart, XAUUSD saja, memakai sinyal Scalping (state BUY/SELL). Pengaman: 0.01 lot, 1 posisi, SL wajib 1–6 (≈$1–6), TP maks 1,5R, min 1R, skor setup ≥55, maks 4 trade/hari, stop setelah rugi $10/hari atau 2 rugi beruntun, jeda 30 menit setelah rugi, jam 07–20 UTC hari kerja, tidak ada posisi baru Jumat ≥18 UTC, tidak saat blackout berita. Tutup lebih awal: 90 menit, sinyal berlawanan, blackout, profit ≥0,7R balik ke ≤0,1R. Order yang tidak dikonfirmasi 60 detik atau gagal → bot berhenti (⛔) sampai ▶ ditekan lagi. Hasil P/L = **estimasi harga publik**, bukan P/L broker. Status di `auto_trader.json`. Tes: `test/auto_trader_test.dart` (9 tes).
+- `MT5AutoTradeService.kt`: AccessibilityService terbatas `net.metaquotes.metatrader5`. Buka order: New order → cek simbol XAUUSD & Market Execution → baca bid/ask broker dari formulir (harus tepat 2 angka dekat harga publik, spread ≤0,8) → isi volume, SL, TP dari harga broker dan **baca kembali** → tekan Buy/Sell by Market → tunggu teks sukses/gagal. Tutup: tab Trade → tepat satu baris "XAUUSD… buy/sell 0.01" → tekan lama → Close position → Close with…. Cek demo setiap ▶: teks layar harus memuat Trial/Demo dan tidak memuat Real; akun real terlihat saat berjalan → bot berhenti.
+- `AutoBot.kt` (state bersama), `BotButtonController.kt` (tombol ▶/■), `SignalService.kt` (mode bot: tanpa panel saran, scalping dipaksa), `MainActivity.kt` (izin aksesibilitas, ringkasan bot, rekaman layar).
+- **BELUM DIUJI DI HP.** Label/regex MT5 (New order, Buy by Market, Stop Loss, Close position, dll.) masih tebakan dan belum dipetakan pada MT5 nyata. Langkah berikutnya: pasang APK, jalankan uji formulir (tekan lama ▶) di chart XAUUSD akun demo, salin rekaman layar, perbaiki pola label dari rekaman itu, baru uji order demo sungguhan. Strategi scalping tetap tanpa keunggulan terbukti.
+- `flutter analyze` bersih, 78 tes lulus, APK release ter-build.
+
 ## Ringkasan sesi 31 Desember 2026 — baca ini dulu
 
 Rincian per fitur ada di bagian bertanggal 31 Desember di bawah.

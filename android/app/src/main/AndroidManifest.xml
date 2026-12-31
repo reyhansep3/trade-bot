@@ -38,6 +38,21 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started market analysis for a floating advice panel" />
         </service>
+        <!-- Auto Bot: operates only the MT5 app (packageNames in the config),
+             only after the user enables it in Accessibility settings and
+             presses the on-screen start button. -->
+        <service
+            android:name=".MT5AutoTradeService"
+            android:label="Trading Bot Auto"
+            android:exported="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/mt5_auto_trade" />
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

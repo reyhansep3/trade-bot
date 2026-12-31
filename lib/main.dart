@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'background_monitor.dart' as background_monitor;
 import 'mobile_engine.dart';
 import 'overlay_bridge.dart';
@@ -99,6 +101,12 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   String overlaySignal = 'Menunggu data';
   List<String> trackReport = const [];
   String? trackJournal;
+  bool accessibilityOn = false;
+  Map<String, Object?> bot = const {};
+  Timer? botPoll;
+
+  bool get botMode => selectedMode == 'mt5_autobot';
+  bool get serviceMode => selectedMode == 'mt5_overlay' || botMode;
 
   @override
   void initState() {
@@ -106,6 +114,26 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     engine.restorePaper();
     _refreshOverlayStatus();
+    // The bot's status lives in the service; poll it while the app is open.
+    botPoll = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (botMode && overlayActive) _refreshBot();
+    });
+  }
+
+  Future<void> _refreshBot() async {
+    if (!OverlayBridge.supported) return;
+    try {
+      final summary = await OverlayBridge.botSummary();
+      final access = await OverlayBridge.accessibilityEnabled();
+      if (mounted) {
+        setState(() {
+          bot = summary;
+          accessibilityOn = access;
+        });
+      }
+    } catch (_) {
+      // The service may be starting or stopping.
+    }
   }
 
   @override
@@ -122,8 +150,10 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       final allowed = await OverlayBridge.overlayPermission();
       final active = await OverlayBridge.monitoring();
       final signal = active ? await OverlayBridge.signal() : 'Menunggu data';
+      final access = await OverlayBridge.accessibilityEnabled();
       if (mounted) {
         setState(() {
+          accessibilityOn = access;
           overlayAllowed = allowed;
           overlayActive = active;
           overlaySignal = signal;
@@ -152,6 +182,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
+    if (botMode) return _startBot();
     if (selectedMode != 'mt5_overlay') {
       await engine.start(selectedMode, symbol);
       return;
@@ -173,6 +204,111 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _startBot() async {
+    if (!overlayAllowed) {
+      await OverlayBridge.openOverlaySettings();
+      await _refreshOverlayStatus();
+      return;
+    }
+    if (!accessibilityOn) {
+      final open = await _confirm(
+        'Aktifkan aksesibilitas',
+        'Bot perlu layanan aksesibilitas "Trading Bot Auto" untuk menekan tombol di MT5. '
+            'Layanan ini hanya bekerja pada aplikasi MT5.\n\n'
+            'Di halaman berikutnya pilih "Trading Bot Auto" lalu aktifkan. Google Play Protect '
+            'bisa memberi peringatan untuk aplikasi dengan izin ini.',
+        'Buka pengaturan',
+      );
+      if (open) await OverlayBridge.openAccessibilitySettings();
+      return;
+    }
+    final agreed = await _confirm(
+      'Jalankan bot di akun DEMO',
+      'Bot membuka dan menutup trade XAUUSD sendiri dengan 0.01 lot, SL dan TP wajib, '
+          'maksimal 4 trade dan rugi \$10 per hari.\n\n'
+          'Strategi scalping ini BELUM terbukti untung: backtest masih negatif. Bot hanya mau '
+          'berjalan di akun demo.\n\n'
+          'Selama bot aktif, MT5 harus tetap terbuka di layar dan layar tetap menyala.',
+      'Saya mengerti, lanjut',
+    );
+    if (!agreed) return;
+    try {
+      await OverlayBridge.start(autoBot: true);
+      if (mounted) setState(() => overlayActive = true);
+      await _refreshBot();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Bot gagal dimulai: $error')));
+      }
+    }
+  }
+
+  Future<bool> _confirm(String title, String body, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> _showScreenDump() async {
+    final dump = await OverlayBridge.lastScreenDump();
+    if (!mounted) return;
+    if (dump == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Belum ada rekaman. Tekan lama tombol ▶ di atas MT5 untuk uji formulir.',
+          ),
+        ),
+      );
+      return;
+    }
+    final text = dump['text']?.toString() ?? '';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(dump['name']?.toString() ?? 'Layar MT5'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 10),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              Navigator.pop(context);
+            },
+            child: const Text('Salin'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _stop() async {
     engine.stop();
     if (OverlayBridge.supported && overlayActive) {
@@ -184,6 +320,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    botPoll?.cancel();
     engine.dispose();
     super.dispose();
   }
@@ -296,14 +433,14 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
               AppColor.amber,
             ),
           ],
-          if (selectedMode == 'mt5_overlay' && !overlayAllowed) ...[
+          if (serviceMode && !overlayAllowed) ...[
             const SizedBox(height: 10),
             _notice(
               'Tekan Mulai lalu izinkan "Tampilkan di atas aplikasi lain" untuk Trading Bot. Setelah kembali, tekan Mulai lagi.',
               AppColor.amber,
             ),
           ],
-          if (overlayActive) ...[
+          if (overlayActive && !botMode) ...[
             const SizedBox(height: 10),
             _notice(overlaySignal, AppColor.green),
           ],
@@ -315,7 +452,11 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             ),
           ],
           const SizedBox(height: 8),
-          if (selectedMode == 'mt5_overlay') ...[
+          if (botMode) ...[
+            _botStatus(),
+            const SizedBox(height: 16),
+            _botGuide(),
+          ] else if (selectedMode == 'mt5_overlay') ...[
             _overlayGuide(),
             const SizedBox(height: 16),
             _trackRecord(),
@@ -441,7 +582,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   );
 
   Widget _controls(bool running) {
-    final overlay = selectedMode == 'mt5_overlay';
+    final overlay = serviceMode;
     final paper = selectedMode == 'paper_live';
     final startEnabled =
         !engine.busy &&
@@ -586,6 +727,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             children: [
               if (OverlayBridge.supported)
                 _modeChoice('mt5_overlay', 'Overlay MT5', running),
+              if (OverlayBridge.supported)
+                _modeChoice('mt5_autobot', 'Auto Bot', running),
               _modeChoice('paper_live', 'Simulasi langsung', running),
               _modeChoice('replay', 'Putar ulang', running),
             ],
@@ -638,7 +781,11 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 12),
           Text(
-            overlay
+            botMode
+                ? running
+                      ? 'Buka MT5 dan tekan ▶ di atas MT5 untuk mulai trading'
+                      : 'Bot trading otomatis · hanya akun demo'
+                : overlay
                 ? 'Saran saja · keputusan entry tetap di tangan Anda'
                 : paper
                 ? 'Posisi paper tersimpan saat aplikasi ditutup'
@@ -749,6 +896,142 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             Expanded(
               child: Text(
                 'Panel hanya menampilkan saran dari data publik M15/M30/H1/H4 dan tidak membaca atau mengisi MT5. Harga publik bisa berbeda dari broker; periksa sebelum entry.',
+                style: AppFontStyle.muted,
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _botStatus() {
+    final summary = bot['summary'] is Map
+        ? Map<String, Object?>.from(bot['summary'] as Map)
+        : const <String, Object?>{};
+    final trading = bot['running'] == true;
+    final history = (summary['history'] as List?) ?? const [];
+    return _panel(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                trading ? Icons.smart_toy : Icons.smart_toy_outlined,
+                color: trading ? AppColor.green : AppColor.muted,
+                size: 20,
+              ),
+              const SizedBox(width: 9),
+              Text(
+                !overlayActive
+                    ? 'Bot belum disiapkan'
+                    : trading
+                    ? 'Bot sedang trading'
+                    : 'Bot siap · tekan ▶ di MT5',
+                style: AppFontStyle.heading,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (!accessibilityOn)
+            _notice(
+              'Aksesibilitas "Trading Bot Auto" belum aktif. Tekan Mulai untuk membuka pengaturannya.',
+              AppColor.amber,
+            ),
+          if (overlayActive) ...[
+            Text(
+              bot['status']?.toString() ?? 'Memuat...',
+              style: AppFontStyle.body,
+            ),
+            if (summary['today_line'] != null) ...[
+              const SizedBox(height: 8),
+              Text(summary['today_line'].toString(), style: AppFontStyle.body),
+            ],
+          ],
+          const SizedBox(height: 8),
+          Text(
+            summary['limits_line']?.toString() ??
+                '0.01 lot · SL maks -\$6.00 · rugi harian maks -\$10.00',
+            style: AppFontStyle.muted,
+          ),
+          if (history.isNotEmpty) ...[
+            const Divider(height: 24, color: AppColor.border),
+            const Text(
+              'Trade terakhir (estimasi harga publik)',
+              style: AppFontStyle.muted,
+            ),
+            const SizedBox(height: 6),
+            for (final item in history.whereType<Map>())
+              Text(
+                '${item['side']} · ${(item['r'] as num).toStringAsFixed(2)}R · '
+                '${(item['pnl'] as num) >= 0 ? '+' : '-'}\$${(item['pnl'] as num).abs().toStringAsFixed(2)} · ${item['exit']}',
+                style: AppFontStyle.body,
+              ),
+          ],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _showScreenDump,
+            icon: const Icon(Icons.article_outlined),
+            label: const Text('Lihat rekaman layar MT5'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _botGuide() => Container(
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: AppColor.surface,
+      border: Border.all(color: AppColor.border),
+      borderRadius: BorderRadius.circular(22),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.route_outlined, color: AppColor.blue, size: 20),
+            SizedBox(width: 9),
+            Text('Cara memakai Auto Bot', style: AppFontStyle.heading),
+          ],
+        ),
+        const SizedBox(height: 18),
+        _guideStep(
+          '01',
+          'Siapkan izin',
+          'Tekan Mulai. Izinkan "Tampilkan di atas aplikasi lain" dan aktifkan aksesibilitas "Trading Bot Auto".',
+        ),
+        _guideStep(
+          '02',
+          'Uji dulu (wajib pertama kali)',
+          'Buka chart XAUUSD di MT5, lalu TEKAN LAMA tombol ▶. Bot mengisi formulir BUY tanpa mengirim. '
+              'Hasilnya tampil di bawah tombol; rekaman layar bisa dilihat di sini.',
+        ),
+        _guideStep(
+          '03',
+          'Mulai di akun demo',
+          'Buka menu ☰ MT5 sampai nama server demo terlihat (mis. Exness-MT5Trial), tekan ▶, lalu kembali ke chart XAUUSD.',
+        ),
+        _guideStep(
+          '04',
+          'Berhenti',
+          'Tekan ■. Bot berhenti membuka trade; posisi yang masih terbuka tetap dijaga SL/TP di broker.',
+          last: true,
+        ),
+        const Divider(height: 26, color: AppColor.border),
+        const Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.shield_outlined, color: AppColor.muted, size: 18),
+            SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                'Pengaman: 1 posisi sekaligus, 0.01 lot, SL wajib (maks ±\$6), TP maks 1,5× risiko, '
+                'maks 4 trade/hari, berhenti setelah rugi \$10 atau 2 kali rugi beruntun, jeda 30 menit setelah rugi, '
+                'hanya jam London/New York, tidak saat blackout berita USD. Posisi ditutup lebih awal setelah 90 menit, '
+                'saat sinyal berbalik, atau saat profit berbalik. Strategi belum terbukti untung; ini untuk uji demo.',
                 style: AppFontStyle.muted,
               ),
             ),

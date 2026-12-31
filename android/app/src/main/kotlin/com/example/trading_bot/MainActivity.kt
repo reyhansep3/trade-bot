@@ -7,6 +7,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -17,6 +18,24 @@ class MainActivity : FlutterActivity() {
                     "overlayPermission" -> result.success(canDrawOverlays())
                     "monitoring" -> result.success(SignalService.running)
                     "monitorSignal" -> result.success(SignalService.latestSignal)
+                    "accessibilityEnabled" -> result.success(accessibilityEnabled())
+                    "openAccessibilitySettings" -> {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(null)
+                    }
+                    "botSummary" -> result.success(
+                        mapOf(
+                            "enabled" to (SignalService.running && AutoBot.enabled),
+                            "running" to AutoBot.running,
+                            "status" to AutoBot.status,
+                            "summary" to AutoBot.summary,
+                        ),
+                    )
+                    "lastScreenDump" -> {
+                        val latest = File(filesDir, "mt5_screens").listFiles()
+                            ?.maxByOrNull { it.name }
+                        result.success(latest?.let { mapOf("name" to it.name, "text" to it.readText()) })
+                    }
                     "openOverlaySettings" -> {
                         startActivity(
                             Intent(
@@ -27,7 +46,20 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "startMonitoring" -> {
-                        if (!canDrawOverlays()) {
+                        val autoBot = call.argument<Boolean>("autoBot") == true
+                        if (autoBot && !accessibilityEnabled()) {
+                            result.error(
+                                "ACCESSIBILITY_REQUIRED",
+                                "Aktifkan aksesibilitas 'Trading Bot Auto' untuk bot otomatis",
+                                null,
+                            )
+                        } else if (SignalService.running && AutoBot.enabled != autoBot) {
+                            result.error(
+                                "ALREADY_RUNNING",
+                                "Hentikan mode yang sedang berjalan dulu",
+                                null,
+                            )
+                        } else if (!canDrawOverlays()) {
                             result.error(
                                 "OVERLAY_REQUIRED",
                                 "Izinkan 'Tampilkan di atas aplikasi lain' untuk Trading Bot",
@@ -35,6 +67,7 @@ class MainActivity : FlutterActivity() {
                             )
                         } else {
                             try {
+                                AutoBot.enabled = autoBot
                                 val intent = Intent(this, SignalService::class.java)
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     startForegroundService(intent)
@@ -57,4 +90,15 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(this)
+
+    private fun accessibilityEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        return enabled.split(':').any {
+            it.equals("$packageName/${MT5AutoTradeService::class.java.name}", true) ||
+                it.equals("$packageName/.MT5AutoTradeService", true)
+        }
+    }
 }

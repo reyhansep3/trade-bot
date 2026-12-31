@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.widget.Toast
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -35,6 +36,53 @@ class SignalService : Service() {
     private var isolateStarted = false
     private var overlay: OverlayController? = null
     private var backgroundChannel: MethodChannel? = null
+    private var botButton: BotButtonController? = null
+    /** Latest public XAUUSD mid, the reference for reading broker prices. */
+    private var xauMid = 0.0
+
+    private fun toast(message: String) =
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    /** The ▶/■ button on top of MT5. */
+    private fun toggleBot() {
+        if (AutoBot.running) {
+            AutoBot.setRunning(false, "Bot dihentikan · posisi terbuka tetap dijaga SL/TP broker")
+            return
+        }
+        val executor = AutoBot.executor
+        if (executor == null) {
+            toast("Aktifkan aksesibilitas \"Trading Bot Auto\" dulu (lihat menu Auto Bot di aplikasi).")
+            return
+        }
+        if (!executor.mt5Visible()) {
+            toast("Buka MT5 dulu, lalu tekan ▶ di atas MT5.")
+            return
+        }
+        // Checked on every start, so a switch to a real account is caught.
+        val demoProblem = executor.checkDemo()
+        if (demoProblem != null) {
+            AutoBot.status = demoProblem
+            AutoBot.notifyChanged()
+            toast(demoProblem)
+            return
+        }
+        AutoBot.setRunning(true, "Bot aktif · akun demo terverifikasi · mencari setup")
+        backgroundChannel?.invokeMethod("refresh", null)
+    }
+
+    private fun dryRunBot() {
+        val executor = AutoBot.executor
+        when {
+            executor == null -> toast("Aktifkan aksesibilitas \"Trading Bot Auto\" dulu.")
+            AutoBot.running -> toast("Hentikan bot (■) sebelum uji formulir.")
+            xauMid <= 0 -> toast("Harga XAUUSD publik belum ada; tunggu sebentar.")
+            !executor.mt5Visible() -> toast("Buka chart XAUUSD di MT5 dulu.")
+            else -> {
+                toast("Uji formulir: mengisi order BUY tanpa mengirim...")
+                executor.dryRun(xauMid)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,14 +124,22 @@ class SignalService : Service() {
             startForeground(notificationId, notification)
         }
         running = true
-        scalpingMode = false
+        // The bot trades the scalping analysis; the advice panel is replaced
+        // by the small ▶/■ button so MT5 stays visible.
+        scalpingMode = AutoBot.enabled
         latestSignal = "Memuat analisis publik..."
-        overlay = OverlayController(
-            this,
-            onToggleScalping = ::toggleScalping,
-            onRefresh = { backgroundChannel?.invokeMethod("refresh", null) },
-            scalping = { scalpingMode },
-        ).also { it.setMonitoring(true) }
+        if (AutoBot.enabled) {
+            AutoBot.setRunning(false, "Bot berhenti · tekan ▶ di atas MT5 untuk mulai")
+            botButton = BotButtonController(this, ::toggleBot, ::dryRunBot).also { it.show() }
+            AutoBot.listener = { botButton?.render() }
+        } else {
+            overlay = OverlayController(
+                this,
+                onToggleScalping = ::toggleScalping,
+                onRefresh = { backgroundChannel?.invokeMethod("refresh", null) },
+                scalping = { scalpingMode },
+            ).also { it.setMonitoring(true) }
+        }
 
         val loader = FlutterInjector.instance().flutterLoader()
         loader.startInitialization(applicationContext)
@@ -102,10 +158,40 @@ class SignalService : Service() {
                         val source = call.argument<String>("source") ?: "public"
                         if (bid != null && ask != null && bid > 0 && ask > bid) {
                             overlay?.publishQuote(symbol, source, bid, ask, tickTime)
+                            if (symbol == "XAUUSD") xauMid = (bid + ask) / 2
                         }
                         result.success(null)
                     }
                     "scalpingMode" -> result.success(scalpingMode)
+                    "botState" -> result.success(
+                        mapOf("enabled" to AutoBot.enabled, "running" to AutoBot.running),
+                    )
+                    "botAction" -> {
+                        val action = call.arguments as? Map<String, Any?> ?: emptyMap()
+                        val executor = AutoBot.executor
+                        if (executor == null) {
+                            AutoBot.result(action["id"]?.toString() ?: "", false, "Aksesibilitas mati")
+                        } else {
+                            executor.execute(action)
+                        }
+                        result.success(null)
+                    }
+                    "botStatus" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val summary = call.arguments as? Map<String, Any?> ?: emptyMap()
+                        AutoBot.summary = summary
+                        if (AutoBot.executor?.busy != true) {
+                            AutoBot.status = summary["status"]?.toString() ?: AutoBot.status
+                        }
+                        AutoBot.notifyChanged()
+                        result.success(null)
+                    }
+                    "botHalt" -> {
+                        val reason = call.argument<String>("reason") ?: "Bot dihentikan"
+                        AutoBot.setRunning(false, "⛔ $reason")
+                        toast("Bot berhenti: $reason")
+                        result.success(null)
+                    }
                     "signal" -> {
                         handleSignal(call)
                         result.success(null)
@@ -113,6 +199,13 @@ class SignalService : Service() {
                     else -> result.notImplemented()
                 }
             }
+        AutoBot.onResult = { id, ok, error, price, skipped ->
+            channel.invokeMethod(
+                "botResult",
+                mapOf("id" to id, "ok" to ok, "error" to error, "price" to price, "skipped" to skipped),
+            )
+        }
+        AutoBot.onPositions = { count -> channel.invokeMethod("botPositions", count) }
     }
 
     private fun handleSignal(call: io.flutter.plugin.common.MethodCall) {
@@ -371,6 +464,13 @@ class SignalService : Service() {
 
     override fun onDestroy() {
         running = false
+        AutoBot.setRunning(false, "Bot berhenti")
+        AutoBot.enabled = false
+        AutoBot.listener = null
+        AutoBot.onResult = null
+        AutoBot.onPositions = null
+        botButton?.destroy()
+        botButton = null
         overlay?.destroy()
         overlay = null
         flutterEngine?.destroy()
